@@ -123,7 +123,7 @@ export default function DashboardClient() {
   const [nodes, setNodes] = useState<TrackerNode[]>(INITIAL_NODES);
   const [selectedNodeId, setSelectedNodeId] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<ActiveTabType>("monitoring");
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [incidentLogs, setIncidentLogs] = useState<IncidentLog[]>(INITIAL_LOGS);
   const [targetLocation, setTargetLocation] = useState<{
     lat: number;
@@ -183,7 +183,10 @@ export default function DashboardClient() {
       {/* Sidebar Navigasi */}
       <SidebarNav
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          setIsSidebarOpen(false);
+        }}
         isOpen={isSidebarOpen}
         onToggle={() => setIsSidebarOpen((prev) => !prev)}
         activeCount={nodes.length}
