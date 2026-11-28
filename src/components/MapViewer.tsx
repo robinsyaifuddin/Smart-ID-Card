@@ -1,0 +1,365 @@
+"use client";
+
+import React, { useEffect, useRef, memo } from "react";
+import L from "leaflet";
+import type { TrackerNode } from "@/lib/types";
+
+interface MapViewerProps {
+  nodes: TrackerNode[];
+  selectedNodeId: number | null;
+  onSelectNode: (id: number) => void;
+  targetLocation?: { lat: number; lng: number; zoom: number; timestamp?: number } | null;
+  visibleLayers?: {
+    pemanfaatan: boolean;
+    danau: boolean;
+    jalan: boolean;
+    hutan: boolean;
+    fasilitas: boolean;
+  };
+}
+
+const MapViewer = memo(function MapViewer({
+  nodes,
+  selectedNodeId,
+  onSelectNode,
+  targetLocation,
+  visibleLayers = { pemanfaatan: true, danau: true, jalan: true, hutan: true, fasilitas: true },
+}: MapViewerProps) {
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const markersRef = useRef<{ [key: number]: L.Marker }>({});
+  const [mapMode, setMapMode] = React.useState<"google-hybrid" | "google-sat" | "topo">("google-hybrid");
+  const [streetViewOpen, setStreetViewOpen] = React.useState<boolean>(false);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const geojsonLayersRef = useRef<{ [key: string]: L.Layer[] }>({
+    pemanfaatan: [],
+    danau: [],
+    jalan: [],
+    hutan: [],
+    fasilitas: [],
+  });
+
+  // Zoom to targetLocation if provided
+  useEffect(() => {
+    if (mapInstanceRef.current && targetLocation) {
+      mapInstanceRef.current.flyTo(
+        [targetLocation.lat, targetLocation.lng],
+        targetLocation.zoom,
+        { duration: 1.5 }
+      );
+    }
+  }, [targetLocation]);
+
+  useEffect(() => {
+    if (!mapContainerRef.current || mapInstanceRef.current) return;
+
+    // Titik Pusat Utama Tepat di Kompleks PLG Way Kambas (Google Maps: -5.12148, 105.74117)
+    const centerPoint: L.LatLngTuple = [-5.12148, 105.74117];
+
+    const map = L.map(mapContainerRef.current, {
+      center: centerPoint,
+      zoom: 18, // Zoom dekat tajam tepat di komplek danau & arena gajah PLG
+      maxZoom: 21,
+      minZoom: 13,
+      zoomControl: false,
+      attributionControl: false,
+      preferCanvas: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
+    });
+    mapInstanceRef.current = map;
+
+    // 1. Basemap Google Maps Hybrid Asli (Satelit Ultra Tajam + Label Jalan Resmi Google)
+    const googleHybridLayer = L.tileLayer(
+      "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+      {
+        subdomains: ["0", "1", "2", "3"],
+        maxZoom: 21,
+        maxNativeZoom: 20,
+        attribution: "Google Maps Imagery & Road Network",
+      }
+    ).addTo(map);
+    tileLayerRef.current = googleHybridLayer;
+
+    // Zoom control di pojok kanan bawah
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    // Invalidate size observer to ensure leaflet smoothly resizes to container
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    if (mapContainerRef.current) {
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
+    // =========================================================================
+    // LAYER DETAIL MIKRO KAWASAN PLG WAY KAMBAS
+    // Dipetakan presisi 1:1 mengikuti Google Maps (Danau, Jalan, Arena, Hutan, Fasilitas)
+    // =========================================================================
+
+    fetch("/plg_real_features.geojson")
+      .then((res) => res.json())
+      .then((geoData) => {
+        // Reset layer refs
+        geojsonLayersRef.current = { pemanfaatan: [], danau: [], jalan: [], hutan: [], fasilitas: [] };
+
+        L.geoJSON(geoData, {
+          style: (feature) => {
+            const props = feature?.properties || {};
+            const isLine = feature?.geometry?.type === "LineString";
+            return {
+              color: props.color || "#16a34a",
+              weight: props.weight || (isLine ? 3.5 : 2),
+              fillColor: props.fillColor || "#22c55e",
+              fillOpacity: props.fillOpacity || 0.15, // Transparansi 15% presisi
+              dashArray: props.dashArray || undefined,
+            };
+          },
+          onEachFeature: (feature, layer) => {
+            const props = feature.properties || {};
+            const cat = props.category;
+
+            if (cat === "perairan") {
+              geojsonLayersRef.current.danau.push(layer);
+            } else if (cat === "jalan") {
+              geojsonLayersRef.current.jalan.push(layer);
+            } else if (cat === "hutan") {
+              geojsonLayersRef.current.hutan.push(layer);
+            } else if (cat === "fasilitas") {
+              geojsonLayersRef.current.fasilitas.push(layer);
+            } else {
+              geojsonLayersRef.current.pemanfaatan.push(layer);
+            }
+
+            layer.bindTooltip(
+              `<div class="p-1 font-sans">
+                <strong style="color: ${props.color || '#16a34a'}; font-size: 13px;">${props.name || "Fitur Kawasan PLG"}</strong><br/>
+                <span class="text-xs text-slate-800">${props.description || ""}</span>
+              </div>`,
+              {
+                sticky: true,
+                className: "custom-leaflet-tooltip-safe",
+              }
+            );
+          },
+        }).addTo(map);
+
+        if (!targetLocation) {
+          map.setView([-5.12148, 105.74117], 17);
+        }
+      })
+      .catch((err) => {
+        console.warn("Gagal memuat GeoJSON real features PLG:", err);
+      });
+
+    // LoRa Gateway Marker Posko PLG Way Kambas (Terletak di Kantor/Pos Masuk PLG)
+    const gatewayIcon = L.divIcon({
+      html: `
+        <div class="flex items-center justify-center w-8 h-8 rounded-full border-2 border-white bg-[#104f38] text-white shadow-lg transform hover:scale-110 transition-transform">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/>
+            <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/>
+            <circle cx="12" cy="12" r="2.2" fill="#34d399"/>
+            <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/>
+            <path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/>
+          </svg>
+        </div>
+      `,
+      className: "custom-gateway-icon",
+      iconSize: [32, 32],
+      iconAnchor: [16, 16],
+    });
+
+    const gwMarker = L.marker([-5.1200, 105.7405], { icon: gatewayIcon }).addTo(map);
+    gwMarker.bindTooltip("LoRa Gateway Posko PLG (LILYGO T3S3 - 921.5 MHz)", {
+      permanent: true,
+      direction: "top",
+      offset: [0, -18],
+      className: "bg-slate-900/90 text-white font-sans text-xs px-2.5 py-1 rounded-md shadow-md border border-white/10 font-medium",
+    });
+
+    mapInstanceRef.current = map;
+
+    return () => {
+      map.remove();
+      mapInstanceRef.current = null;
+    };
+  }, []);
+
+  // Handler toggle basemap satelit Google vs Map OSM
+  const toggleBasemap = (mode: "google-hybrid" | "google-sat" | "topo") => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+
+    if (mode === "google-hybrid") {
+      tileLayerRef.current = L.tileLayer(
+        "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+        { subdomains: ["0", "1", "2", "3"], maxZoom: 21, maxNativeZoom: 20, attribution: "Google Hybrid" }
+      ).addTo(map);
+    } else if (mode === "google-sat") {
+      tileLayerRef.current = L.tileLayer(
+        "https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+        { subdomains: ["0", "1", "2", "3"], maxZoom: 21, maxNativeZoom: 20, attribution: "Google Satellite" }
+      ).addTo(map);
+    } else {
+      tileLayerRef.current = L.tileLayer(
+        "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        { maxZoom: 19, attribution: "OpenStreetMap" }
+      ).addTo(map);
+    }
+    setMapMode(mode);
+  };
+
+  // Effect untuk buka / tutup layer zonasi secara dinamis
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const layersMap = geojsonLayersRef.current;
+    Object.keys(visibleLayers).forEach((key) => {
+      const isVisible = visibleLayers[key as keyof typeof visibleLayers];
+      const layers = layersMap[key] || [];
+
+      layers.forEach((layer) => {
+        if (isVisible) {
+          if (!map.hasLayer(layer)) {
+            map.addLayer(layer);
+          }
+        } else {
+          if (map.hasLayer(layer)) {
+            map.removeLayer(layer);
+          }
+        }
+      });
+    });
+  }, [visibleLayers]);
+
+  // Update posisi marker secara efisien tanpa render ulang peta
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    nodes.forEach((node) => {
+      const isSelected = selectedNodeId === node.id;
+      const statusBg = node.sos
+        ? "bg-rose-600 text-white border-white"
+        : node.zone === "RESTRICTED"
+        ? "bg-rose-500 text-white border-white"
+        : node.zone === "BUFFER"
+        ? "bg-amber-500 text-white border-white"
+        : "bg-[#104f38] text-white border-white";
+
+      // Marker bulat berangka rapi ala gambar 2 Lamar
+      const iconHtml = `
+        <div class="relative cursor-pointer group transform-gpu">
+          <div class="flex items-center justify-center w-8 h-8 rounded-full border-2 ${statusBg} ${
+            isSelected ? "ring-4 ring-emerald-300 scale-110" : ""
+          } text-xs font-bold shadow-md transition-all duration-150 hover:scale-115">
+            ${node.id}
+          </div>
+          ${
+            node.sos
+              ? '<span class="absolute -top-1 -right-1 flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-rose-600"></span></span>'
+              : ""
+          }
+        </div>
+      `;
+
+      const customIcon = L.divIcon({
+        html: iconHtml,
+        className: "custom-tracker-marker",
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
+      });
+
+      if (markersRef.current[node.id]) {
+        markersRef.current[node.id].setLatLng([node.lat, node.lng]);
+        markersRef.current[node.id].setIcon(customIcon);
+      } else {
+        const marker = L.marker([node.lat, node.lng], { icon: customIcon }).addTo(map);
+        marker.on("click", () => {
+          onSelectNode(node.id);
+        });
+        marker.bindTooltip(`Unit 0${node.id} - ${node.visitorName}`, {
+          direction: "top",
+          offset: [0, -18],
+          className: "bg-slate-900/90 text-white font-sans text-xs px-2.5 py-1 rounded-md shadow-md border border-white/10 font-medium",
+        });
+        markersRef.current[node.id] = marker;
+      }
+    });
+  }, [nodes, selectedNodeId, onSelectNode]);
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
+
+  return (
+    <div className="relative w-full h-full min-h-[400px] rounded-2xl overflow-hidden border border-slate-200/90 shadow-xs flex-1">
+      <div ref={mapContainerRef} className="w-full h-full" />
+
+      {/* Floating Basemap Switcher ala Google Maps (Pojok Kiri Atas) */}
+      <div className="absolute top-4 left-4 z-[60] flex items-center bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200/80 shadow-md gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            setStreetViewOpen(false);
+            toggleBasemap("google-hybrid");
+          }}
+          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+            !streetViewOpen && mapMode === "google-hybrid"
+              ? "bg-[#104f38] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+          }`}
+        >
+          Google Satelit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setStreetViewOpen(false);
+            toggleBasemap("topo");
+          }}
+          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+            !streetViewOpen && mapMode === "topo"
+              ? "bg-[#104f38] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+          }`}
+        >
+          Peta Jalan
+        </button>
+        <button
+          type="button"
+          onClick={() => setStreetViewOpen((prev) => !prev)}
+          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+            streetViewOpen
+              ? "bg-[#104f38] text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+          }`}
+        >
+          Street View 360°
+        </button>
+      </div>
+
+      {/* Street View 360 Google Maps - Full Bersih Tanpa Banner Apapun */}
+      {streetViewOpen && (
+        <div className="absolute inset-0 z-[50] bg-white w-full h-full">
+          <iframe
+            src="https://www.google.com/maps/embed?pb=!4v1740000000000!6m8!1m7!1sCAoSLEFGMVFpcE1mNEJ5Z0tLMGkzaW5qVzRIdjFFY2tZNDZkVnlrbjlZNm1hVElZ!2m2!1d-5.1216352!2d105.7414549!3f127.39!4f79.34!5f0.7820865974627469"
+            width="100%"
+            height="100%"
+            style={{ border: 0 }}
+            allowFullScreen={true}
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+            className="w-full h-full block"
+          />
+        </div>
+      )}
+    </div>
+  );
+});
+
+export default MapViewer;

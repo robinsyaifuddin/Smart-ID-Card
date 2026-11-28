@@ -1,0 +1,202 @@
+{
+  "type": "FeatureCollection",
+  "name": "PLG_Way_Kambas_Micro_Zones",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "zona-wisata-plg",
+        "name": "Zona Wisata & Edukasi Gajah (PLG)",
+        "category": "pemanfaatan",
+        "remark": "Zona Pemanfaatan Terbuka",
+        "color": "#16a34a",
+        "fillColor": "#22c55e",
+        "description": "Kawasan interaksi gajah, lapangan rumput terbuka, dan fasilitas pengunjung"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              105.739,
+              -5.119
+            ],
+            [
+              105.741,
+              -5.1185
+            ],
+            [
+              105.7438,
+              -5.1195
+            ],
+            [
+              105.745,
+              -5.1215
+            ],
+            [
+              105.7445,
+              -5.1235
+            ],
+            [
+              105.7425,
+              -5.1245
+            ],
+            [
+              105.74,
+              -5.1238
+            ],
+            [
+              105.7388,
+              -5.1215
+            ],
+            [
+              105.739,
+              -5.119
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "zona-danau-pemandian",
+        "name": "Danau Alami & Pemandian Gajah",
+        "category": "fasilitas",
+        "remark": "Area Perairan & Pemandian",
+        "color": "#0284c7",
+        "fillColor": "#38bdf8",
+        "description": "Kolam/danau alami untuk pemandian gajah jinak dan penampungan air"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              105.7408,
+              -5.1215
+            ],
+            [
+              105.7418,
+              -5.1213
+            ],
+            [
+              105.742,
+              -5.1228
+            ],
+            [
+              105.7418,
+              -5.1245
+            ],
+            [
+              105.741,
+              -5.1246
+            ],
+            [
+              105.7406,
+              -5.123
+            ],
+            [
+              105.7408,
+              -5.1215
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "zona-rimba-penyangga",
+        "name": "Hutan Alami Penyangga (Batas Rimba)",
+        "category": "rimba",
+        "remark": "Zona Penyangga Rimba",
+        "color": "#eab308",
+        "fillColor": "#ca8a04",
+        "description": "Batas vegetasi hutan lebat di sisi barat dan utara kompleks PLG"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              105.734,
+              -5.117
+            ],
+            [
+              105.74,
+              -5.117
+            ],
+            [
+              105.739,
+              -5.119
+            ],
+            [
+              105.7388,
+              -5.1215
+            ],
+            [
+              105.736,
+              -5.1235
+            ],
+            [
+              105.734,
+              -5.1235
+            ],
+            [
+              105.734,
+              -5.117
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "zona-inti-hutan-larangan",
+        "name": "Batas Hutan Konservasi Lebat (Strict Restricted)",
+        "category": "inti",
+        "remark": "Zona Hutan Lindung (Dilarang Masuk)",
+        "color": "#dc2626",
+        "fillColor": "#ef4444",
+        "description": "Area hutan liar di luar batas aman jelajah wisatawan"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              105.734,
+              -5.1235
+            ],
+            [
+              105.736,
+              -5.1235
+            ],
+            [
+              105.7388,
+              -5.1215
+            ],
+            [
+              105.74,
+              -5.1238
+            ],
+            [
+              105.74,
+              -5.127
+            ],
+            [
+              105.734,
+              -5.127
+            ],
+            [
+              105.734,
+              -5.1235
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}
