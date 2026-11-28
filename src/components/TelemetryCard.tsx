@@ -86,15 +86,26 @@ const TelemetryCard = memo(function TelemetryCard({
           </span>
         </div>
 
-        <div className="space-y-0.5">
+        <div className="space-y-1.5">
           <div className="text-xs font-bold text-slate-800">
             {node.zone === "RESTRICTED"
               ? "Pelanggaran Perimeter: Berada di Zona Inti"
               : "Dalam Batas Jalur Trekking Resmi"}
           </div>
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            RFID: <span className="font-mono text-slate-700 font-bold">{node.rfidUid}</span> &bull; Baterai: <span className="font-bold text-slate-800">{node.batteryPct}% ({node.batteryMv}mV)</span> &bull; PDR: <span className="font-bold text-[#104f38]">{node.pdr}%</span>
-          </p>
+          <div className="text-[11px] text-slate-600 space-y-1 pt-0.5">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">RFID:</span>
+              <span className="font-mono text-slate-800 font-bold">{node.rfidUid}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Baterai:</span>
+              <span className="font-bold text-slate-800">{node.batteryPct}% ({node.batteryMv}mV)</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">PDR:</span>
+              <span className="font-bold text-[#104f38]">{node.pdr}%</span>
+            </div>
+          </div>
         </div>
 
         <div className="pt-1 flex items-center gap-2">
