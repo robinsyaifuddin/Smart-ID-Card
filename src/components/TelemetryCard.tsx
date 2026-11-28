@@ -50,7 +50,7 @@ const TelemetryCard = memo(function TelemetryCard({
   };
 
   return (
-    <div className="flex flex-col justify-between h-full gap-2.5 overflow-hidden">
+    <div className="flex flex-col h-full gap-2.5 overflow-hidden">
       {/* 1. Kontak Resor & Wisatawan */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-3 md:p-3.5 shadow-sm space-y-1.5 shrink-0">
         <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
@@ -165,8 +165,8 @@ const TelemetryCard = memo(function TelemetryCard({
           <span className="text-[10px] text-emerald-800 font-semibold">&bull; Active</span>
         </div>
 
-        {/* 2-Column Checkbox Grid */}
-        <div className="grid grid-cols-2 gap-2 text-[11px] font-medium text-slate-700 flex-1 content-center">
+        {/* 1-Column Checkbox List (Ke Bawah) */}
+        <div className="flex flex-col gap-2 text-[11px] font-medium text-slate-700 flex-1 content-center">
           <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
             <input
               type="checkbox"
@@ -207,7 +207,7 @@ const TelemetryCard = memo(function TelemetryCard({
             <span className="w-2.5 h-2.5 rounded-full bg-[#15803d]"></span>
             <span>Hutan Lindung Barat</span>
           </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950 col-span-2">
+          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
             <input
               type="checkbox"
               checked={visibleLayers.fasilitas}

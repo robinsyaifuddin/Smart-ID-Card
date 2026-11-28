@@ -193,14 +193,14 @@ export default function DashboardClient() {
       />
 
       {/* Konten Utama */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
+      <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">
         <Header totalVisitors={nodes.length} onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)} />
 
-        <main className="flex-1 overflow-y-auto lg:overflow-hidden p-3 md:p-3.5">
+        <main className={`flex-1 min-h-0 p-3 md:p-3.5 flex flex-col ${activeTab === "monitoring" ? "overflow-hidden" : "overflow-y-auto"}`}>
           {activeTab === "monitoring" && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 min-h-[700px] lg:h-full lg:min-h-0 items-stretch">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 h-full w-full min-h-0 flex-1 items-stretch">
               {/* Kolom Peta GIS Kiri (8 Kolom) */}
-              <div className="lg:col-span-8 flex flex-col h-[400px] sm:h-[450px] lg:h-full min-h-0 overflow-hidden">
+              <div className="lg:col-span-8 flex flex-col h-full min-h-0 overflow-hidden">
                 <div className="flex-1 w-full h-full rounded-2xl overflow-hidden border border-slate-200/90 shadow-sm relative">
                   <MapViewer
                     nodes={nodes}
@@ -213,7 +213,7 @@ export default function DashboardClient() {
               </div>
 
               {/* Kolom Telemetri Kanan (4 Kolom) */}
-              <div className="lg:col-span-4 flex flex-col lg:h-full min-h-0 overflow-hidden justify-between">
+              <div className="lg:col-span-4 flex flex-col h-full min-h-0 overflow-hidden">
                 <TelemetryCard
                   node={selectedNode}
                   visibleLayers={visibleLayers}
