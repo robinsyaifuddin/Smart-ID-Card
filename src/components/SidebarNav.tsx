@@ -63,16 +63,16 @@ const SidebarNav = memo(function SidebarNav({
       {isOpen && (
         <div
           onClick={onToggle}
-          className="fixed inset-0 bg-slate-900/20 z-40 lg:hidden backdrop-blur-xs transition-opacity"
+          className="fixed inset-0 bg-slate-900/30 z-30 lg:hidden backdrop-blur-xs transition-opacity"
         />
       )}
 
       {/* Sidebar: Expanded (w-64) or Collapsed Icon-Only (w-[72px]) in Desktop, Drawer in Mobile */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen bg-white border-r border-slate-200/80 shadow-xs flex flex-col justify-between py-5 transition-all duration-300 ease-in-out shrink-0 select-none ${
+        className={`fixed lg:sticky top-0 left-0 z-40 h-screen bg-white border-r border-slate-200/80 shadow-md lg:shadow-xs flex flex-col justify-between py-5 transition-all duration-300 ease-in-out shrink-0 select-none ${
           isOpen
             ? "w-64 px-4 translate-x-0"
-            : "w-[72px] px-3 translate-x-0"
+            : "w-[72px] px-3 -translate-x-full lg:translate-x-0"
         }`}
       >
         <div className="space-y-6">

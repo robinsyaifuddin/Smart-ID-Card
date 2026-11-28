@@ -301,14 +301,14 @@ const MapViewer = memo(function MapViewer({
       <div ref={mapContainerRef} className="w-full h-full" />
 
       {/* Floating Basemap Switcher ala Google Maps (Pojok Kiri Atas) */}
-      <div className="absolute top-4 left-4 z-[60] flex items-center bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200/80 shadow-md gap-1">
+      <div className="absolute top-3 left-3 md:top-4 md:left-4 z-[30] flex items-center bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200/80 shadow-md gap-1 max-w-[calc(100%-24px)] overflow-x-auto">
         <button
           type="button"
           onClick={() => {
             setStreetViewOpen(false);
             toggleBasemap("google-hybrid");
           }}
-          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+          className={`px-2.5 py-1.5 md:px-3 text-[11px] md:text-xs font-semibold rounded-lg transition-all shrink-0 cursor-pointer ${
             !streetViewOpen && mapMode === "google-hybrid"
               ? "bg-[#104f38] text-white shadow-xs"
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
@@ -322,7 +322,7 @@ const MapViewer = memo(function MapViewer({
             setStreetViewOpen(false);
             toggleBasemap("topo");
           }}
-          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
+          className={`px-2.5 py-1.5 md:px-3 text-[11px] md:text-xs font-semibold rounded-lg transition-all shrink-0 cursor-pointer ${
             !streetViewOpen && mapMode === "topo"
               ? "bg-[#104f38] text-white shadow-xs"
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
@@ -333,7 +333,7 @@ const MapViewer = memo(function MapViewer({
         <button
           type="button"
           onClick={() => setStreetViewOpen((prev) => !prev)}
-          className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+          className={`px-2.5 py-1.5 md:px-3 text-[11px] md:text-xs font-semibold rounded-lg transition-all shrink-0 cursor-pointer ${
             streetViewOpen
               ? "bg-[#104f38] text-white shadow-xs"
               : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"

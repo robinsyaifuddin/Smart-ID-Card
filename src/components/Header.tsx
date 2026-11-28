@@ -1,18 +1,39 @@
 import React, { memo } from "react";
-import { Bell } from "lucide-react";
+import { Bell, Menu, Compass } from "lucide-react";
 
 interface HeaderProps {
   totalVisitors: number;
+  onToggleSidebar?: () => void;
 }
 
-const Header = memo(function Header({ totalVisitors }: HeaderProps) {
+const Header = memo(function Header({ totalVisitors, onToggleSidebar }: HeaderProps) {
   return (
-    <header className="px-6 py-3 flex items-center justify-end gap-4 border-b border-slate-200/80 bg-white select-none">
+    <header className="px-4 md:px-6 py-2.5 md:py-3 flex items-center justify-between border-b border-slate-200/80 bg-white select-none shrink-0 z-20">
+      {/* Left: Mobile hamburger toggle & brand indicator */}
+      <div className="flex items-center gap-2.5">
+        <button
+          onClick={onToggleSidebar}
+          className="lg:hidden p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+          aria-label="Menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
+        <div className="lg:hidden flex items-center gap-2">
+          <div className="w-7 h-7 rounded-full bg-[#104f38] text-white flex items-center justify-center shadow-xs">
+            <Compass className="w-4 h-4 text-emerald-200" />
+          </div>
+          <span className="text-sm font-semibold text-slate-900 tracking-tight">
+            Smart Visitor ID
+          </span>
+        </div>
+      </div>
+
       {/* Right Controls: Bell pill + User Profile */}
       <div className="flex items-center gap-3">
         {/* Notification Bell */}
         <button
-          className="w-8 h-8 rounded-full border border-slate-200/80 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 transition-colors shadow-2xs relative"
+          className="w-8 h-8 rounded-full border border-slate-200/80 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 transition-colors shadow-2xs relative cursor-pointer"
           aria-label="Alerts"
         >
           <Bell className="w-4 h-4 text-slate-700" />
