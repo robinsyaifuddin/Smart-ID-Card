@@ -126,20 +126,20 @@ const SidebarNav = memo(function SidebarNav({
                   key={item.id}
                   onClick={() => onSelectTab(item.id)}
                   title={item.label}
-                  className={`w-full flex items-center rounded-xl text-xs transition-all relative group ${
+                  className={`w-full flex items-center rounded-xl text-xs transition-all relative group cursor-pointer ${
                     isOpen
                       ? "justify-between px-3 py-2.5"
                       : "justify-center p-3"
                   } ${
                     isActive
-                      ? "bg-emerald-50 text-[#104f38] font-semibold"
+                      ? "bg-slate-100 text-slate-900 font-semibold"
                       : "text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-normal"
                   }`}
                 >
                   <div className="flex items-center gap-3">
                     <Icon
                       className={`w-5 h-5 shrink-0 transition-colors ${
-                        isActive ? "text-[#104f38]" : "text-slate-400 group-hover:text-slate-700"
+                        isActive ? "text-slate-900" : "text-slate-400 group-hover:text-slate-700"
                       }`}
                     />
                     {isOpen && <span className="truncate">{item.label}</span>}
@@ -147,7 +147,7 @@ const SidebarNav = memo(function SidebarNav({
 
                   {/* Badge count when open */}
                   {isOpen && item.badge && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-[#104f38] font-medium shrink-0">
+                    <span className="text-[11px] font-mono text-slate-500 font-medium shrink-0">
                       {item.badge}
                     </span>
                   )}

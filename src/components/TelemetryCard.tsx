@@ -58,7 +58,7 @@ const TelemetryCard = memo(function TelemetryCard({
             <User className="w-3.5 h-3.5 text-[#104f38]" />
             <span className="text-xs font-bold text-slate-900 tracking-tight">Kontak Resor &amp; Wisatawan</span>
           </div>
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-800">
+          <span className="text-[11px] font-mono font-medium text-slate-600">
             Unit 0{node.id}
           </span>
         </div>
@@ -67,7 +67,7 @@ const TelemetryCard = memo(function TelemetryCard({
           <div className="text-sm font-bold text-slate-900 leading-tight">
             {node.visitorName}
           </div>
-          <div className="flex items-center gap-3 text-[11px] text-slate-800 pt-0.5">
+          <div className="flex items-center gap-3 text-[11px] text-slate-700 pt-0.5">
             <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> 0821-7788-9900</span>
             <span className="flex items-center gap-1.5"><Mail className="w-3 h-3 text-[#104f38]" /> ranger@waykambas.net</span>
           </div>
@@ -81,8 +81,8 @@ const TelemetryCard = memo(function TelemetryCard({
             <Radio className="w-3.5 h-3.5 text-[#104f38]" />
             <span className="text-xs font-bold text-slate-900 tracking-tight">Status Telemetri &amp; Keamanan</span>
           </div>
-          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${node.zone === "RESTRICTED" ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-800"}`}>
-            {node.zone === "RESTRICTED" ? "Perimeter Alert" : "Aman"}
+          <span className={`text-[11px] font-medium ${node.zone === "RESTRICTED" ? "text-rose-600" : "text-emerald-700"}`}>
+            &bull; {node.zone === "RESTRICTED" ? "Perimeter Alert" : "Aman"}
           </span>
         </div>
 
