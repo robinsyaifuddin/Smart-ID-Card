@@ -91,9 +91,6 @@ const SidebarNav = memo(function SidebarNav({
                   <span className="text-base font-bold text-slate-900 tracking-tight block truncate">
                     Smart Visitor ID
                   </span>
-                  <span className="text-[10px] text-slate-400 font-medium truncate block">
-                    TNWK Way Kambas
-                  </span>
                 </div>
               )}
             </div>
@@ -112,12 +109,6 @@ const SidebarNav = memo(function SidebarNav({
 
           {/* SECTION: Menu Utama */}
           <div className="space-y-1.5">
-            {isOpen && (
-              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-3 pb-1">
-                Menu Pengawasan
-              </div>
-            )}
-
             {menuItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -209,7 +200,7 @@ const SidebarNav = memo(function SidebarNav({
             <>
               <div className="rounded-2xl bg-gradient-to-br from-[#104f38] via-[#0d3f2d] to-[#072419] p-4 text-white text-center shadow-sm">
                 <p className="text-xs font-medium leading-snug mb-2.5">
-                  Posko Resort Way Kanan Siaga 24 Jam
+                  Posko Siaga Pengunjung
                 </p>
                 <button
                   onClick={() => onSelectTab("registration")}
