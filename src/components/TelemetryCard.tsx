@@ -47,6 +47,7 @@ const TelemetryCard = memo(function TelemetryCard({
   onNavigateRegion,
 }: TelemetryCardProps) {
   const [selectedRegionId, setSelectedRegionId] = useState<string>("margahayu-gate");
+  const [sosAlertOpen, setSosAlertOpen] = useState(false);
 
   const handleGo = () => {
     const region = TNWK_REGIONS.find((r) => r.id === selectedRegionId);
@@ -151,7 +152,16 @@ const TelemetryCard = memo(function TelemetryCard({
               </button>
             )}
             <button
-              onClick={() => onTriggerSOS(node.id)}
+              onClick={() => {
+                const nextSos = !node.sos;
+                onTriggerSOS(node.id);
+                window.dispatchEvent(
+                  new CustomEvent("smartvisitor:buzzer", {
+                    detail: nextSos ? "BEEP:SOS_ON" : "BEEP:SOS_OFF",
+                  })
+                );
+                setSosAlertOpen(nextSos);
+              }}
               className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer ${
                 node.sos
                   ? "bg-rose-600 text-white hover:bg-rose-700"
@@ -261,6 +271,90 @@ const TelemetryCard = memo(function TelemetryCard({
           </label>
         </div>
       </div>
+
+      {/* Pop-up Darurat SOS & Perimeter Alert */}
+      {sosAlertOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border-2 border-rose-500 shadow-2xl p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5 text-rose-600 animate-pulse" />
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-rose-600">
+                    Darurat • Perimeter Alert
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Sinyal SOS / Pelanggaran Zona Hutan Terdalam
+                </h3>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Pengunjung menekan tombol darurat SOS pada unit tracker atau terdeteksi memasuki area hutan terdalam di luar jalur aman. Segera hubungi atau kirim tim patroli ke koordinat berikut.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-rose-50/60 border border-rose-200 p-3.5 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Wisatawan</span>
+                <span className="font-semibold text-slate-900">{node.visitorName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Unit Tracker</span>
+                <span className="font-semibold text-rose-700">Unit 0{node.id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Kontak HP</span>
+                <span className="tabular-nums text-slate-800">{node.phone || "-"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Koordinat GPS</span>
+                <span className="font-mono text-slate-800">
+                  {node.lat.toFixed(5)}, {node.lng.toFixed(5)}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSosAlertOpen(false);
+                  if (node.sos) {
+                    onTriggerSOS(node.id);
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent("smartvisitor:buzzer", { detail: "BEEP:SOS_OFF" })
+                  );
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white text-xs font-semibold cursor-pointer transition-all"
+              >
+                Matikan Alarm
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSosAlertOpen(false);
+                  if (onNavigateRegion) {
+                    onNavigateRegion({
+                      id: `sos-node-${node.id}`,
+                      name: `${node.visitorName} (Unit 0${node.id})`,
+                      lat: node.lat,
+                      lng: node.lng,
+                      zoom: 18,
+                    });
+                  }
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-xs font-semibold cursor-pointer transition-all flex items-center justify-center gap-1.5"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Lihat Lokasi</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

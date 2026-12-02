@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, memo } from "react";
+import { createPortal } from "react-dom";
 import {
   UserPlus,
   CreditCard,
@@ -288,7 +289,7 @@ const RegistrationManager = memo(function RegistrationManager({
     }
   };
 
-  const sendBuzzerCommand = useCallback(async (cmd: "BEEP:CHECKIN" | "BEEP:CHECKOUT" | "BEEP:ERROR") => {
+  const sendBuzzerCommand = useCallback(async (cmd: "BEEP:CHECKIN" | "BEEP:CHECKOUT" | "BEEP:ERROR" | "BEEP:SOS_ON" | "BEEP:SOS_OFF") => {
     try {
       if (writerRef.current) {
         await writerRef.current.write(`${cmd}\n`);
@@ -297,6 +298,17 @@ const RegistrationManager = memo(function RegistrationManager({
       console.error("[WebSerial] Gagal kirim perintah buzzer:", err);
     }
   }, []);
+
+  useEffect(() => {
+    const onBuzzerEvent = (e: Event) => {
+      const cmd = (e as CustomEvent).detail;
+      if (typeof cmd === "string") {
+        void sendBuzzerCommand(cmd as any);
+      }
+    };
+    window.addEventListener("smartvisitor:buzzer", onBuzzerEvent);
+    return () => window.removeEventListener("smartvisitor:buzzer", onBuzzerEvent);
+  }, [sendBuzzerCommand]);
 
   const handleIncomingRfidUid = useCallback(
     (rawUid: string) => {
@@ -514,12 +526,29 @@ const RegistrationManager = memo(function RegistrationManager({
         </div>
       </div>
 
-      {successMsg && (
-        <div className="p-3.5 rounded-xl bg-white border border-emerald-300 text-xs text-slate-800 flex items-center gap-2.5 shadow-sm transition-all animate-in fade-in duration-200">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span className="font-medium">{successMsg}</span>
-        </div>
-      )}
+      {successMsg &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-2rem)] max-w-lg px-4 py-3 rounded-2xl bg-white/95 backdrop-blur-md border border-emerald-200/90 shadow-lg shadow-slate-900/10 text-xs text-slate-800 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-3 duration-200"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span className="font-medium leading-snug">{successMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuccessMsg("")}
+              aria-label="Tutup notifikasi"
+              className="text-slate-400 hover:text-slate-600 transition-colors shrink-0 p-0.5 rounded-md hover:bg-slate-100"
+            >
+              ✕
+            </button>
+          </div>,
+          document.body
+        )}
 
       {/* MAIN DUAL-ACTION GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -758,8 +787,10 @@ const RegistrationManager = memo(function RegistrationManager({
       </div>
 
       {/* Pop-up Konfirmasi Check-Out saat Kartu Aktif Di-Tap */}
-      {pendingCheckoutVisitor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4">
+      {pendingCheckoutVisitor &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4">
           <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -825,8 +856,9 @@ const RegistrationManager = memo(function RegistrationManager({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 });
