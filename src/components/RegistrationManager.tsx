@@ -16,79 +16,27 @@ import {
   Radio,
   Filter,
   Check,
-  Sparkles
+  Sparkles,
+  Navigation
 } from "lucide-react";
-import type { TrackerNode } from "@/lib/types";
+import type { TrackerNode, VisitorHistoryRecord } from "@/lib/types";
+import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
 
 interface RegistrationManagerProps {
   nodes?: TrackerNode[];
+  checkedOutVisitors?: VisitorHistoryRecord[];
   onRegisterSuccess?: (newNode: TrackerNode) => void;
   onCheckOutSuccess?: (trackerId: number) => void;
-}
-
-interface VisitorItem {
-  id: string;
-  name: string;
-  phone: string;
-  rfidUid: string;
-  trackerId: number | null;
-  checkIn: string;
-  checkOut: string;
-  status: "IN_FOREST" | "CHECKED_OUT";
-  duration?: string;
+  onResetDemo?: () => void;
 }
 
 const RegistrationManager = memo(function RegistrationManager({
   nodes = [],
+  checkedOutVisitors = [],
   onRegisterSuccess,
   onCheckOutSuccess,
+  onResetDemo,
 }: RegistrationManagerProps) {
-  const [visitors, setVisitors] = useState<VisitorItem[]>([
-    {
-      id: "v-1",
-      name: "Budi Santoso",
-      phone: "0812-7788-9900",
-      rfidUid: "4A:9C:12:F0",
-      trackerId: 1,
-      checkIn: "07:30 WIB",
-      checkOut: "-",
-      status: "IN_FOREST",
-      duration: "2j 15m",
-    },
-    {
-      id: "v-2",
-      name: "Sarah Amalia",
-      phone: "0813-8899-1122",
-      rfidUid: "8B:2A:77:E1",
-      trackerId: 2,
-      checkIn: "08:15 WIB",
-      checkOut: "-",
-      status: "IN_FOREST",
-      duration: "1j 30m",
-    },
-    {
-      id: "v-3",
-      name: "Michael Lee",
-      phone: "+65 9123 4567",
-      rfidUid: "1C:4F:99:A3",
-      trackerId: 3,
-      checkIn: "08:40 WIB",
-      checkOut: "-",
-      status: "IN_FOREST",
-      duration: "1j 05m",
-    },
-    {
-      id: "v-4",
-      name: "Dian Permata",
-      phone: "0821-6677-8899",
-      rfidUid: "9D:3E:44:B2",
-      trackerId: null,
-      checkIn: "06:45 WIB",
-      checkOut: "09:30 WIB",
-      status: "CHECKED_OUT",
-      duration: "2j 45m",
-    },
-  ]);
 
   // Mode Gate Form: "checkin" or "checkout"
   const [gateMode, setGateMode] = useState<"checkin" | "checkout">("checkin");
@@ -97,21 +45,30 @@ const RegistrationManager = memo(function RegistrationManager({
   const [formName, setFormName] = useState("");
   const [formPhone, setFormPhone] = useState("");
   const [formRfid, setFormRfid] = useState("3F:5B:82:D1");
-  const [formTracker, setFormTracker] = useState("4");
+  const [autoStartGpsSim, setAutoStartGpsSim] = useState(true);
 
   // Quick Check-Out Tap State
   const [checkoutScanUid, setCheckoutScanUid] = useState("");
   const [searchFilter, setSearchFilter] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
-  // Derived counts
-  const activeVisitors = useMemo(
-    () => visitors.filter((v) => v.status === "IN_FOREST"),
-    [visitors]
-  );
-  const checkedOutVisitors = useMemo(
-    () => visitors.filter((v) => v.status === "CHECKED_OUT"),
-    [visitors]
+  // Sinkronkan pengunjung aktif langsung dari nodes agar konsisten antar tab
+  const activeVisitors: VisitorHistoryRecord[] = useMemo(
+    () =>
+      nodes.map((n) => ({
+        id: `node-${n.id}`,
+        name: n.visitorName,
+        phone: n.phone || "0821-7788-9900",
+        rfidUid: n.rfidUid,
+        trackerId: n.id,
+        checkIn: n.checkInTime,
+        checkOut: "-",
+        status: "IN_FOREST",
+        duration: n.isSimulating ? "Live GPS" : "Aktif",
+        distanceMeters: n.distanceMeters,
+        lastZone: n.zone,
+      })),
+    [nodes]
   );
 
   // Available Tracker Units (Unit yang tidak sedang dipakai aktif)
@@ -124,6 +81,11 @@ const RegistrationManager = memo(function RegistrationManager({
     const all = [1, 2, 3, 4, 5, 6, 7, 8];
     return all.filter((id) => !activeTrackerIds.has(id));
   }, [activeTrackerIds]);
+
+  const [formTracker, setFormTracker] = useState(() => String(availableTrackers[0] ?? 4));
+  const effectiveTracker = availableTrackers.includes(Number(formTracker))
+    ? formTracker
+    : String(availableTrackers[0] ?? "");
 
   // Filtered active table list
   const filteredActiveVisitors = useMemo(() => {
@@ -140,99 +102,70 @@ const RegistrationManager = memo(function RegistrationManager({
 
   const handleRegisterCheckIn = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName) return;
+    if (!formName || !effectiveTracker) return;
 
-    const tId = Number(formTracker) || 4;
+    const tId = Number(effectiveTracker);
     const checkInTimeStr =
       new Date().toLocaleTimeString("id-ID", {
         hour: "2-digit",
         minute: "2-digit",
       }) + " WIB";
 
-    const newVisitor: VisitorItem = {
-      id: `v-${Date.now()}`,
-      name: formName,
-      phone: formPhone || "0812-0000-0000",
-      rfidUid: formRfid,
-      trackerId: tId,
-      checkIn: checkInTimeStr,
-      checkOut: "-",
-      status: "IN_FOREST",
-      duration: "1 mnt (Aktif)",
-    };
-
-    setVisitors([newVisitor, ...visitors]);
-
-    // Sinkronisasi ke Modul Peta GIS (Node baru langsung aktif transmit GPS & LoRa)
+    // Sinkronisasi ke Modul Peta GIS: titik awal tepat di Gerbang Kantor Resort Margahayu
     if (onRegisterSuccess) {
       const newNode: TrackerNode = {
         id: tId,
         label: `ID-0${tId} (${formName})`,
         visitorName: formName,
+        phone: formPhone || "0812-0000-0000",
         rfidUid: formRfid,
         hardwareMac: `00:1A:2B:3C:4D:${tId > 9 ? tId : `0${tId}`}`,
         checkInTime: checkInTimeStr,
-        lat: -5.1180 - (Math.random() * 0.008),
-        lng: 105.7710 + (Math.random() * 0.008),
+        lat: MARGAHAYU_GATE_COORDS.lat,
+        lng: MARGAHAYU_GATE_COORDS.lng,
         batteryPct: 96,
         batteryMv: 4120,
-        rssi: -78,
-        snr: 10.2,
+        rssi: -76,
+        snr: 10.5,
         pdr: 99.8,
         sos: false,
         zone: "SAFE",
-        lastPing: "Baru saja",
+        lastPing: "Gerbang Margahayu",
         sequenceNumber: 1,
         rawPayloadHex: `0${tId}03A84B0F2A`,
+        isSimulating: autoStartGpsSim,
+        routeIndex: 0,
+        trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]],
+        distanceMeters: 0,
+        speedKmh: autoStartGpsSim ? 4.2 : 0,
       };
       onRegisterSuccess(newNode);
     }
 
     setSuccessMsg(
-      `✓ CHECK-IN AKTIF: Smart Card [${formRfid}] diserahkan ke ${formName}. Unit Tracker 0${tId} aktif mentransmisikan GPS & durasi berjalan.`
+      `CHECK-IN AKTIF: Smart Card [${formRfid}] diserahkan ke ${formName}. Unit Tracker 0${tId} aktif di Gerbang Kantor Resort Margahayu.`
     );
     setFormName("");
     setFormPhone("");
-    // generate sample kartu baru
     const hex = ["A", "B", "C", "D", "E", "F", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     const r1 = hex[Math.floor(Math.random() * hex.length)] + hex[Math.floor(Math.random() * hex.length)];
     const r2 = hex[Math.floor(Math.random() * hex.length)] + hex[Math.floor(Math.random() * hex.length)];
     setFormRfid(`${r1}:${r2}:3C:89`);
-    // pindahkan default tracker ke unit yang masih standby
     const nextAvail = availableTrackers.find((id) => id !== tId);
     if (nextAvail) setFormTracker(String(nextAvail));
     setTimeout(() => setSuccessMsg(""), 6000);
   };
 
-  const handleExecuteCheckOut = (id: string, name: string, trackerId: number | null) => {
-    const checkOutTimeStr =
-      new Date().toLocaleTimeString("id-ID", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }) + " WIB";
-
-    setVisitors((prev) =>
-      prev.map((v) =>
-        v.id === id
-          ? {
-              ...v,
-              status: "CHECKED_OUT",
-              checkOut: checkOutTimeStr,
-              trackerId: null,
-            }
-          : v
-      )
-    );
-
-    // Sinkronisasi ke Modul Peta GIS: matikan status aktif GPS tracker terkait
+  const handleExecuteCheckOut = (_id: string, name: string, trackerId: number | null) => {
+    // Sinkronisasi ke Modul Peta GIS & LocalStorage: pindahkan ke riwayat check-out & hentikan GPS tracker
     if (trackerId && onCheckOutSuccess) {
       onCheckOutSuccess(trackerId);
     }
 
     setSuccessMsg(
-      `✓ CHECK-OUT SELESAI: Smart Card & Unit Tracker ${
+      `CHECK-OUT SELESAI: Smart Card & Unit Tracker ${
         trackerId ? `0${trackerId}` : ""
-      } dari ${name} telah diterima kembali. Sinyal GPS dinonaktifkan & kartu kembali standby.`
+      } dari ${name} telah diterima kembali dan tersimpan di riwayat lokal.`
     );
     setCheckoutScanUid("");
     setTimeout(() => setSuccessMsg(""), 6000);
@@ -268,11 +201,25 @@ const RegistrationManager = memo(function RegistrationManager({
             Posko registrasi masuk, penautan unit Smart Tracker LoRa, dan validasi pengembalian unit saat keluar gerbang.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 font-medium">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            RFID Gate Reader: Siaga
+            LocalStorage &amp; RFID Siaga
           </span>
+          {onResetDemo && (
+            <button
+              type="button"
+              onClick={() => {
+                onResetDemo();
+                setSuccessMsg("Data simulasi LocalStorage berhasil direset ke kondisi awal.");
+                setTimeout(() => setSuccessMsg(""), 4000);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset Demo
+            </button>
+          )}
         </div>
       </div>
 
@@ -290,7 +237,7 @@ const RegistrationManager = memo(function RegistrationManager({
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 border-t border-slate-100">
             <span>Batas Maksimum Kuota</span>
-            <span className="text-slate-700 font-medium font-mono">150 Pax</span>
+            <span className="text-slate-700 font-medium tabular-nums">150 Pax</span>
           </div>
         </div>
 
@@ -306,7 +253,7 @@ const RegistrationManager = memo(function RegistrationManager({
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 border-t border-slate-100">
             <span>Check-Out Shift Hari Ini</span>
-            <span className="text-emerald-700 font-semibold font-mono">Lengkap 100%</span>
+            <span className="text-emerald-700 font-semibold">Lengkap 100%</span>
           </div>
         </div>
 
@@ -317,12 +264,12 @@ const RegistrationManager = memo(function RegistrationManager({
             <RotateCcw className="w-4 h-4 text-[#104f38]" />
           </div>
           <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            03
+            {String(availableTrackers.length).padStart(2, "0")}
             <span className="text-xs font-normal text-slate-500 ml-1.5">Unit Tersedia</span>
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 border-t border-slate-100">
             <span>Status Baterai Rata-rata</span>
-            <span className="text-emerald-700 font-semibold font-mono">94% Siap</span>
+            <span className="text-emerald-700 font-semibold tabular-nums">94% Siap</span>
           </div>
         </div>
       </div>
@@ -393,7 +340,7 @@ const RegistrationManager = memo(function RegistrationManager({
                     value={formPhone}
                     onChange={(e) => setFormPhone(e.target.value)}
                     placeholder="cth. 0812-3456-7890"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 font-mono text-xs transition-colors"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 tabular-nums text-xs transition-colors"
                   />
                 </div>
               </div>
@@ -405,7 +352,7 @@ const RegistrationManager = memo(function RegistrationManager({
                     <CreditCard className="w-3.5 h-3.5 text-slate-600" />
                     Pindai Kartu RFID Tiket
                   </span>
-                  <span className="text-[11px] font-mono text-slate-500 font-medium">
+                  <span className="text-[11px] text-slate-500 font-medium">
                     RC522 Terhubung
                   </span>
                 </div>
@@ -414,7 +361,7 @@ const RegistrationManager = memo(function RegistrationManager({
                     type="text"
                     value={formRfid}
                     onChange={(e) => setFormRfid(e.target.value)}
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 font-medium"
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 tabular-nums text-xs text-slate-800 font-medium"
                   />
                   <button
                     type="button"
@@ -432,14 +379,14 @@ const RegistrationManager = memo(function RegistrationManager({
                   <label className="text-slate-600 font-medium text-xs">
                     Alokasi Unit Smart Tracker LoRa
                   </label>
-                  <span className="text-[11px] text-slate-500 font-mono">
+                  <span className="text-[11px] text-slate-500 tabular-nums">
                     {availableTrackers.length} Unit Siap Pakai
                   </span>
                 </div>
                 <select
-                  value={formTracker}
+                  value={effectiveTracker}
                   onChange={(e) => setFormTracker(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 text-xs transition-colors font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 text-xs transition-colors"
                 >
                   {availableTrackers.map((num) => (
                     <option key={num} value={num}>
@@ -454,12 +401,32 @@ const RegistrationManager = memo(function RegistrationManager({
                 </select>
               </div>
 
+              {/* Opsi Demo Gerbang Awal Margahayu & Simulasi Pergerakan GPS */}
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200/70 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoStartGpsSim}
+                  onChange={(e) => setAutoStartGpsSim(e.target.checked)}
+                  className="mt-0.5 rounded text-[#104f38] focus:ring-0 cursor-pointer"
+                />
+                <div className="text-[11px] leading-snug">
+                  <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Navigation className="w-3 h-3 text-[#104f38]" />
+                    Buka Peta Gerbang Kantor Resort Margahayu &amp; Simulasi GPS
+                  </div>
+                  <div className="text-slate-500 mt-0.5">
+                    Titik awal di -5.125790, 105.718452 lalu bergerak menyusuri jalur GPS.
+                  </div>
+                </div>
+              </label>
+
               <button
                 type="submit"
-                className="btn-primary w-full py-2.5 text-xs shadow-xs justify-center font-medium mt-1 cursor-pointer"
+                disabled={availableTrackers.length === 0}
+                className="btn-primary w-full py-2.5 text-xs shadow-xs justify-center font-medium mt-1 cursor-pointer disabled:opacity-50"
               >
                 <UserCheck className="w-4 h-4" />
-                Konfirmasi Masuk &amp; Aktifkan Tracker
+                Konfirmasi Masuk &amp; Tampilkan di Peta
               </button>
             </form>
           )}
@@ -486,7 +453,7 @@ const RegistrationManager = memo(function RegistrationManager({
                     value={checkoutScanUid}
                     onChange={(e) => setCheckoutScanUid(e.target.value)}
                     placeholder="UID RFID (cth: 4A:9C:12:F0) atau Unit 01"
-                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 focus:outline-none focus:border-slate-400 focus:ring-1 focus:ring-slate-400"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 tabular-nums text-xs text-slate-800 focus:outline-none focus:border-slate-400 focus:ring-1 focus:ring-slate-400"
                   />
                   <button
                     type="submit"
@@ -515,7 +482,7 @@ const RegistrationManager = memo(function RegistrationManager({
                     >
                       <div className="truncate pr-1">
                         <div className="font-medium text-slate-800 text-[11px] truncate">{v.name}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{v.rfidUid}</div>
+                        <div className="text-[10px] text-slate-400 tabular-nums">{v.rfidUid}</div>
                       </div>
                       <LogOut className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     </button>
@@ -559,7 +526,7 @@ const RegistrationManager = memo(function RegistrationManager({
               <thead>
                 <tr className="border-b border-slate-200/80 text-slate-400 font-sans text-xs">
                   <th className="pb-2.5 font-medium">Wisatawan</th>
-                  <th className="pb-2.5 font-medium font-mono text-[11px]">RFID UID</th>
+                  <th className="pb-2.5 font-medium text-[11px]">RFID UID</th>
                   <th className="pb-2.5 font-medium">Unit Tracker</th>
                   <th className="pb-2.5 font-medium">Jam Masuk</th>
                   <th className="pb-2.5 font-medium">Durasi</th>
@@ -578,20 +545,20 @@ const RegistrationManager = memo(function RegistrationManager({
                     <tr key={v.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3">
                         <div className="font-semibold text-slate-900">{v.name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono mt-0.5">{v.phone}</div>
+                        <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">{v.phone}</div>
                       </td>
-                      <td className="py-3 font-mono text-[11px] text-slate-600">{v.rfidUid}</td>
+                      <td className="py-3 tabular-nums text-[11px] text-slate-600">{v.rfidUid}</td>
                       <td className="py-3 text-xs">
                         {v.trackerId ? (
-                          <span className="font-mono text-slate-700 font-medium">
+                          <span className="tabular-nums text-slate-700 font-medium">
                             Unit 0{v.trackerId}
                           </span>
                         ) : (
                           <span className="text-slate-400">-</span>
                         )}
                       </td>
-                      <td className="py-3 text-slate-600 text-xs font-mono">{v.checkIn}</td>
-                      <td className="py-3 text-xs font-mono text-slate-500">
+                      <td className="py-3 text-slate-600 text-xs tabular-nums">{v.checkIn}</td>
+                      <td className="py-3 text-xs tabular-nums text-slate-500">
                         {v.duration || "Aktif"}
                       </td>
                       <td className="py-3 text-right">

@@ -1,16 +1,26 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
+@theme inline {
+  --font-sans: var(--font-poppins), "Poppins", sans-serif;
+  --font-mono: var(--font-poppins), "Poppins", sans-serif;
+  --font-serif: var(--font-poppins), "Poppins", sans-serif;
+}
+
 :root {
   --background: #f8fafc;
   --foreground: #0f172a;
+}
+
+html,
+body {
+  font-family: var(--font-poppins), "Poppins", sans-serif;
 }
 
 body {
   background: #f8fafc;
   min-height: 100vh;
   color: #0f172a;
-  font-family: var(--font-poppins), 'Poppins', sans-serif;
   overflow-x: hidden;
   letter-spacing: -0.01em;
 }
@@ -33,15 +43,23 @@ b, strong, .font-bold, .font-extrabold, .font-black {
   color: #64748b;
 }
 
-/* Angka, badge, dan kode juga seragam menggunakan Poppins */
-code, pre, kbd, samp, .font-mono {
-  font-family: var(--font-poppins), 'Poppins', sans-serif !important;
+/* Seluruh teks, angka, badge, form, dan kode seragam menggunakan Poppins */
+code, pre, kbd, samp, .font-mono, .font-serif,
+input, textarea, select, button {
+  font-family: var(--font-poppins), "Poppins", sans-serif !important;
 }
 
 /* Custom crisp Leaflet styling for light conservation theme */
+.leaflet-container,
+.leaflet-container .leaflet-control-zoom a,
+.leaflet-container .leaflet-control-attribution,
+.leaflet-popup-content,
+.leaflet-tooltip {
+  font-family: var(--font-poppins), "Poppins", sans-serif !important;
+}
+
 .leaflet-container {
   background: #f1f5f9 !important;
-  font-family: var(--font-poppins), 'Poppins', sans-serif !important;
   border-radius: 1rem !important;
   z-index: 1 !important;
 }

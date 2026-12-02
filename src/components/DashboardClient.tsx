@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Header from "./Header";
 import SidebarNav, { ActiveTabType } from "./SidebarNav";
 import TelemetryCard, { RegionLocation } from "./TelemetryCard";
@@ -9,7 +9,20 @@ import IncidentLogFeed from "./IncidentLogFeed";
 import RegistrationManager from "./RegistrationManager";
 import AnalyticsReport from "./AnalyticsReport";
 import HardwareManager from "./HardwareManager";
-import type { TrackerNode, IncidentLog } from "@/lib/types";
+import type { TrackerNode, IncidentLog, VisitorHistoryRecord } from "@/lib/types";
+import {
+  INITIAL_NODES,
+  INITIAL_CHECKED_OUT,
+  INITIAL_LOGS,
+  loadDemoState,
+  saveDemoState,
+  resetDemoState,
+} from "@/lib/localStore";
+import {
+  MARGAHAYU_GATE_COORDS,
+  SMOOTH_MARGAHAYU_ROUTE,
+  haversineMeters,
+} from "@/lib/margahayuRoute";
 
 // Dynamic import MapViewer dengan ssr: false langsung di Client Component
 // Ini 100% mencegah Leaflet di-load di Node.js SSR sehingga error 500 hilang total!
@@ -25,106 +38,15 @@ const MapViewer = dynamic(() => import("./MapViewer"), {
   ),
 });
 
-// Mock data Tracker Nodes tepat di kompleks PLG Way Kambas (sesuai Google Maps: -5.12148, 105.74117)
-const INITIAL_NODES: TrackerNode[] = [
-  {
-    id: 1,
-    label: "ID-01 (Kawasan Atraksi Gajah)",
-    visitorName: "Budi Santoso",
-    rfidUid: "E280-1160-5000",
-    hardwareMac: "00:1A:2B:3C:4D:5E",
-    checkInTime: "08:15 WIB",
-    lat: -5.1212,
-    lng: 105.7418,
-    batteryPct: 88,
-    batteryMv: 3950,
-    rssi: -82,
-    snr: 9.5,
-    pdr: 99.4,
-    sos: false,
-    zone: "SAFE",
-    lastPing: "Baru saja",
-    sequenceNumber: 142,
-    rawPayloadHex: "0103A84B0F2A",
-  },
-  {
-    id: 2,
-    label: "ID-02 (Tepi Danau Pemandian)",
-    visitorName: "Siti Rahma",
-    rfidUid: "E280-1160-5001",
-    hardwareMac: "00:1A:2B:3C:4D:5F",
-    checkInTime: "09:00 WIB",
-    lat: -5.1226,
-    lng: 105.7412,
-    batteryPct: 74,
-    batteryMv: 3820,
-    rssi: -94,
-    snr: 6.2,
-    pdr: 98.1,
-    sos: false,
-    zone: "BUFFER",
-    lastPing: "1 mnt lalu",
-    sequenceNumber: 98,
-    rawPayloadHex: "0203A84B0F2B",
-  },
-  {
-    id: 3,
-    label: "ID-03 (Batas Hutan Rimba Barat)",
-    visitorName: "Andi Wijaya",
-    rfidUid: "E280-1160-5002",
-    hardwareMac: "00:1A:2B:3C:4D:60",
-    checkInTime: "07:45 WIB",
-    lat: -5.1222,
-    lng: 105.7368,
-    batteryPct: 42,
-    batteryMv: 3650,
-    rssi: -108,
-    snr: 1.5,
-    pdr: 92.8,
-    sos: true,
-    zone: "RESTRICTED",
-    lastPing: "30 dtk lalu",
-    sequenceNumber: 210,
-    rawPayloadHex: "0303A84B0F2C",
-  },
-];
-
-const INITIAL_LOGS: IncidentLog[] = [
-  {
-    id: "log-1",
-    time: "09:12 WIB",
-    text: "Peringatan SOS diterima dari Node ID-03 (Andi Wijaya) di batas Zona Inti SRS.",
-    type: "danger",
-    unitId: 3,
-    lat: -4.942,
-    lng: 105.79,
-  },
-  {
-    id: "log-2",
-    time: "09:05 WIB",
-    text: "Node ID-02 memasuki zona buffer Rawa Gajah. Telemetry LoRa stabil.",
-    type: "warning",
-    unitId: 2,
-    lat: -4.921,
-    lng: 105.783,
-  },
-  {
-    id: "log-3",
-    time: "08:15 WIB",
-    text: "Node ID-01 selesai check-in di Posko Resort Way Kanan.",
-    type: "info",
-    unitId: 1,
-    lat: -4.9285,
-    lng: 105.779,
-  },
-];
-
 export default function DashboardClient() {
   const [nodes, setNodes] = useState<TrackerNode[]>(INITIAL_NODES);
-  const [selectedNodeId, setSelectedNodeId] = useState<number>(1);
+  const [checkedOutVisitors, setCheckedOutVisitors] =
+    useState<VisitorHistoryRecord[]>(INITIAL_CHECKED_OUT);
+  const [selectedNodeId, setSelectedNodeId] = useState<number | null>(1);
   const [activeTab, setActiveTab] = useState<ActiveTabType>("monitoring");
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [incidentLogs, setIncidentLogs] = useState<IncidentLog[]>(INITIAL_LOGS);
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [targetLocation, setTargetLocation] = useState<{
     lat: number;
     lng: number;
@@ -139,6 +61,27 @@ export default function DashboardClient() {
     fasilitas: true,
   });
 
+  // Muat state tersimpan dari LocalStorage sekali setelah mount (aman untuk SSR/Hydration)
+  useEffect(() => {
+    const saved = loadDemoState();
+    setNodes(saved.nodes);
+    setCheckedOutVisitors(saved.checkedOutVisitors);
+    setIncidentLogs(saved.incidentLogs);
+    setSelectedNodeId(saved.selectedNodeId);
+    setIsHydrated(true);
+  }, []);
+
+  // Simpan setiap perubahan simulasi (Check-In, pergerakan GPS, Check-Out, Log) ke LocalStorage
+  useEffect(() => {
+    if (!isHydrated) return;
+    saveDemoState({
+      nodes,
+      checkedOutVisitors,
+      incidentLogs,
+      selectedNodeId,
+    });
+  }, [isHydrated, nodes, checkedOutVisitors, incidentLogs, selectedNodeId]);
+
   const handleToggleLayer = (layerKey: "pemanfaatan" | "danau" | "jalan" | "hutan" | "fasilitas") => {
     setVisibleLayers((prev) => ({
       ...prev,
@@ -148,35 +91,262 @@ export default function DashboardClient() {
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
 
+  const handleCheckOutVisitor = useCallback(
+    (trackerId: number) => {
+      const target = nodes.find((n) => n.id === trackerId);
+      if (!target) return;
+
+      const checkOutTimeStr =
+        new Date().toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }) + " WIB";
+
+      const historyItem: VisitorHistoryRecord = {
+        id: `v-out-${Date.now()}`,
+        name: target.visitorName,
+        phone: target.phone || "0821-7788-9900",
+        rfidUid: target.rfidUid,
+        trackerId: null,
+        checkIn: target.checkInTime,
+        checkOut: checkOutTimeStr,
+        status: "CHECKED_OUT",
+        duration: target.distanceMeters
+          ? `${Math.max(1, Math.round(target.distanceMeters / 65))} mnt`
+          : "Selesai",
+        distanceMeters: target.distanceMeters ?? 0,
+        lastZone: target.zone,
+        lastLat: target.lat,
+        lastLng: target.lng,
+      };
+
+      const remaining = nodes.filter((n) => n.id !== trackerId);
+      setNodes(remaining);
+      setCheckedOutVisitors((prev) => [historyItem, ...prev]);
+      if (selectedNodeId === trackerId) {
+        setSelectedNodeId(remaining[0]?.id ?? null);
+      }
+      setIncidentLogs((prev) => [
+        {
+          id: `log-${Date.now()}`,
+          time: checkOutTimeStr,
+          text: `Check-out selesai: ${target.visitorName} (Unit 0${target.id}) mengembalikan kartu & tracker. Jarak jelajah ${Math.round(
+            target.distanceMeters ?? 0
+          )} m.`,
+          type: "info",
+          unitId: target.id,
+          lat: target.lat,
+          lng: target.lng,
+        },
+        ...prev,
+      ]);
+    },
+    [nodes, selectedNodeId]
+  );
+
+  const handleResetDemo = useCallback(() => {
+    const fresh = resetDemoState();
+    setNodes(fresh.nodes);
+    setCheckedOutVisitors(fresh.checkedOutVisitors);
+    setIncidentLogs(fresh.incidentLogs);
+    setSelectedNodeId(fresh.selectedNodeId);
+    setTargetLocation(null);
+  }, []);
+
   const handleTriggerSOS = (nodeId: number) => {
+    const target = nodes.find((n) => n.id === nodeId);
     setNodes((prev) =>
       prev.map((n) => (n.id === nodeId ? { ...n, sos: !n.sos } : n))
     );
+    if (target) {
+      const timeStr =
+        new Date().toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }) + " WIB";
+      setIncidentLogs((prev) => [
+        {
+          id: `log-${Date.now()}`,
+          time: timeStr,
+          text: !target.sos
+            ? `DARURAT SOS diaktifkan oleh Unit 0${target.id} (${target.visitorName}) di koordinat ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}.`
+            : `Status SOS Unit 0${target.id} (${target.visitorName}) telah di-reset oleh operator.`,
+          type: !target.sos ? "danger" : "info",
+          unitId: target.id,
+          lat: target.lat,
+          lng: target.lng,
+        },
+        ...prev,
+      ]);
+    }
   };
 
   const handleToggleZone = (nodeId: number) => {
+    const target = nodes.find((n) => n.id === nodeId);
+    let nextZoneVal: TrackerNode["zone"] = "SAFE";
     setNodes((prev) =>
       prev.map((n) => {
         if (n.id !== nodeId) return n;
-        const nextZone: TrackerNode["zone"] =
+        nextZoneVal =
           n.zone === "SAFE"
             ? "BUFFER"
             : n.zone === "BUFFER"
             ? "RESTRICTED"
             : "SAFE";
-        return { ...n, zone: nextZone };
+        return { ...n, zone: nextZoneVal };
       })
     );
+    if (target) {
+      const timeStr =
+        new Date().toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }) + " WIB";
+      setIncidentLogs((prev) => [
+        {
+          id: `log-${Date.now()}`,
+          time: timeStr,
+          text: `Simulasi zona Unit 0${target.id} (${target.visitorName}) berubah ke ${nextZoneVal}.`,
+          type: nextZoneVal === "RESTRICTED" ? "danger" : nextZoneVal === "BUFFER" ? "warning" : "info",
+          unitId: target.id,
+          lat: target.lat,
+          lng: target.lng,
+        },
+        ...prev,
+      ]);
+    }
   };
 
-  const handleNavigateRegion = (region: RegionLocation) => {
+  const handleNavigateRegion = useCallback((region: RegionLocation) => {
     setTargetLocation({
       lat: region.lat,
       lng: region.lng,
       zoom: region.zoom,
       timestamp: Date.now(),
     });
-  };
+  }, []);
+
+  const handleToggleSimulate = useCallback((nodeId: number) => {
+    setNodes((prev) =>
+      prev.map((n) => {
+        if (n.id !== nodeId) return n;
+        const willStart = !n.isSimulating;
+        const hasRoute = typeof n.routeIndex === "number";
+        if (willStart && !hasRoute) {
+          return {
+            ...n,
+            lat: MARGAHAYU_GATE_COORDS.lat,
+            lng: MARGAHAYU_GATE_COORDS.lng,
+            routeIndex: 0,
+            trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]],
+            distanceMeters: 0,
+            speedKmh: 4.3,
+            zone: "SAFE",
+            isSimulating: true,
+          };
+        }
+        // Jika sudah sampai ujung rute, mulai lagi dari gerbang saat Play ditekan
+        if (
+          willStart &&
+          typeof n.routeIndex === "number" &&
+          n.routeIndex >= SMOOTH_MARGAHAYU_ROUTE.length - 1
+        ) {
+          return {
+            ...n,
+            lat: MARGAHAYU_GATE_COORDS.lat,
+            lng: MARGAHAYU_GATE_COORDS.lng,
+            routeIndex: 0,
+            trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]],
+            distanceMeters: 0,
+            speedKmh: 4.3,
+            zone: "SAFE",
+            isSimulating: true,
+          };
+        }
+        return {
+          ...n,
+          isSimulating: willStart,
+          speedKmh: willStart ? 4.3 : 0,
+        };
+      })
+    );
+  }, []);
+
+  const handleResetGate = useCallback((nodeId: number) => {
+    setNodes((prev) =>
+      prev.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              lat: MARGAHAYU_GATE_COORDS.lat,
+              lng: MARGAHAYU_GATE_COORDS.lng,
+              routeIndex: 0,
+              trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]],
+              distanceMeters: 0,
+              speedKmh: 0,
+              zone: "SAFE",
+              rssi: -76,
+              lastPing: "Gerbang Margahayu",
+              isSimulating: false,
+            }
+          : n
+      )
+    );
+  }, []);
+
+  // Simulasi pergerakan GPS berkala menyusuri jalan dari Kantor Resort Margahayu
+  const hasSimulatingNode = nodes.some((n) => n.isSimulating);
+  useEffect(() => {
+    if (!hasSimulatingNode) return;
+
+    const timer = setInterval(() => {
+      setNodes((prev) =>
+        prev.map((n) => {
+          if (!n.isSimulating) return n;
+          const curIdx = n.routeIndex ?? 0;
+          const nextIdx = curIdx + 1;
+
+          if (nextIdx >= SMOOTH_MARGAHAYU_ROUTE.length) {
+            return {
+              ...n,
+              isSimulating: false,
+              speedKmh: 0,
+              lastPing: "Tiba di PLG",
+              zone: "SAFE",
+            };
+          }
+
+          const [nextLat, nextLng] = SMOOTH_MARGAHAYU_ROUTE[nextIdx];
+          const stepDist = haversineMeters(n.lat, n.lng, nextLat, nextLng);
+          const totalDist = (n.distanceMeters ?? 0) + stepDist;
+          const prevTrail = n.trail && n.trail.length > 0 ? n.trail : [[n.lat, n.lng] as [number, number]];
+          const nextTrail: [number, number][] = [...prevTrail, [nextLat, nextLng]];
+
+          // Update zona realistis sepanjang koridor jalur
+          const nearGate = nextIdx < 24;
+          const nearPlg = nextIdx >= SMOOTH_MARGAHAYU_ROUTE.length - 30;
+          const nextZone: TrackerNode["zone"] = nearGate || nearPlg ? "SAFE" : "BUFFER";
+          const nextRssi = nearGate ? -78 : nearPlg ? -82 : -92;
+
+          return {
+            ...n,
+            lat: nextLat,
+            lng: nextLng,
+            routeIndex: nextIdx,
+            trail: nextTrail,
+            distanceMeters: totalDist,
+            speedKmh: 4.3,
+            zone: nextZone,
+            rssi: nextRssi,
+            sequenceNumber: n.sequenceNumber + 1,
+            lastPing: "Live GPS",
+          };
+        })
+      );
+    }, 850);
+
+    return () => clearInterval(timer);
+  }, [hasSimulatingNode]);
 
   return (
     <div className="flex h-screen w-full bg-slate-100 text-slate-800 overflow-hidden font-sans">
@@ -206,6 +376,8 @@ export default function DashboardClient() {
                     nodes={nodes}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={setSelectedNodeId}
+                    onToggleSimulate={handleToggleSimulate}
+                    onResetGate={handleResetGate}
                     targetLocation={targetLocation}
                     visibleLayers={visibleLayers}
                   />
@@ -220,6 +392,8 @@ export default function DashboardClient() {
                   onToggleLayer={handleToggleLayer}
                   onTriggerSOS={handleTriggerSOS}
                   onToggleZone={handleToggleZone}
+                  onToggleSimulate={handleToggleSimulate}
+                  onCheckOut={handleCheckOutVisitor}
                   onNavigateRegion={handleNavigateRegion}
                 />
               </div>
@@ -229,22 +403,46 @@ export default function DashboardClient() {
           {activeTab === "registration" && (
             <RegistrationManager
               nodes={nodes}
+              checkedOutVisitors={checkedOutVisitors}
               onRegisterSuccess={(newNode) => {
-                setNodes((prev) => [...prev, newNode]);
+                setNodes((prev) => [...prev.filter((n) => n.id !== newNode.id), newNode]);
                 setSelectedNodeId(newNode.id);
+                setActiveTab("monitoring");
+                setTargetLocation({
+                  lat: MARGAHAYU_GATE_COORDS.lat,
+                  lng: MARGAHAYU_GATE_COORDS.lng,
+                  zoom: MARGAHAYU_GATE_COORDS.zoom,
+                  timestamp: Date.now(),
+                });
+                setIncidentLogs((prev) => [
+                  {
+                    id: `log-${Date.now()}`,
+                    time: newNode.checkInTime,
+                    text: `Check-in aktif: ${newNode.visitorName} (Unit 0${newNode.id}) mulai bergerak dari Gerbang Kantor Resort Margahayu.`,
+                    type: "info",
+                    unitId: newNode.id,
+                    lat: newNode.lat,
+                    lng: newNode.lng,
+                  },
+                  ...prev,
+                ]);
               }}
-              onCheckOutSuccess={(trackerId) => {
-                setNodes((prev) => prev.filter((n) => n.id !== trackerId));
-              }}
+              onCheckOutSuccess={handleCheckOutVisitor}
+              onResetDemo={handleResetDemo}
             />
           )}
 
           {activeTab === "analytics" && (
-            <AnalyticsReport totalNodes={nodes.length} />
+            <AnalyticsReport
+              nodes={nodes}
+              checkedOutVisitors={checkedOutVisitors}
+              incidentLogs={incidentLogs}
+              onResetDemo={handleResetDemo}
+            />
           )}
 
           {activeTab === "hardware" && (
-            <HardwareManager nodes={nodes} />
+            <HardwareManager />
           )}
         </main>
       </div>

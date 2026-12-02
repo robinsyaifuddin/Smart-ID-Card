@@ -6,6 +6,7 @@ export interface TrackerNode {
   id: number;
   label: string;
   visitorName: string;
+  phone?: string;
   rfidUid: string;
   hardwareMac: string;
   checkInTime: string;
@@ -21,6 +22,11 @@ export interface TrackerNode {
   lastPing: string;
   sequenceNumber: number;
   rawPayloadHex: string;
+  isSimulating?: boolean;
+  routeIndex?: number;
+  trail?: [number, number][];
+  distanceMeters?: number;
+  speedKmh?: number;
 }
 
 export interface GeofenceZone {
@@ -41,4 +47,20 @@ export interface IncidentLog {
   unitId?: number;
   lat?: number;
   lng?: number;
+}
+
+export interface VisitorHistoryRecord {
+  id: string;
+  name: string;
+  phone: string;
+  rfidUid: string;
+  trackerId: number | null;
+  checkIn: string;
+  checkOut: string;
+  status: "IN_FOREST" | "CHECKED_OUT";
+  duration?: string;
+  distanceMeters?: number;
+  lastZone?: ZoneRiskLevel;
+  lastLat?: number;
+  lastLng?: number;
 }

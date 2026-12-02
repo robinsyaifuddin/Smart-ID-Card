@@ -1,6 +1,7 @@
 import React, { memo, useState } from "react";
-import { AlertCircle, ChevronDown, Radio, ShieldAlert, SlidersHorizontal, MapPin, User, Layers, Phone, Mail } from "lucide-react";
+import { AlertCircle, ChevronDown, Radio, ShieldAlert, SlidersHorizontal, MapPin, User, Layers, Phone, Mail, Play, Pause, LogOut } from "lucide-react";
 import type { TrackerNode } from "@/lib/types";
+import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
 
 export interface RegionLocation {
   id: string;
@@ -11,6 +12,7 @@ export interface RegionLocation {
 }
 
 export const TNWK_REGIONS: RegionLocation[] = [
+  { id: "margahayu-gate", name: "Kantor Resort Margahayu (Gerbang Awal)", lat: MARGAHAYU_GATE_COORDS.lat, lng: MARGAHAYU_GATE_COORDS.lng, zoom: 18 },
   { id: "plg-center", name: "Pusat Latihan Gajah (PLG Way Kambas)", lat: -5.12148, lng: 105.74117, zoom: 17 },
   { id: "plg-atraksi", name: "Arena Interaksi Gajah & Panggung Edukasi", lat: -5.1205, lng: 105.7425, zoom: 18 },
   { id: "plg-danau", name: "Danau Alami & Pemandian Gajah", lat: -5.1228, lng: 105.7415, zoom: 18 },
@@ -18,7 +20,7 @@ export const TNWK_REGIONS: RegionLocation[] = [
 ];
 
 interface TelemetryCardProps {
-  node: TrackerNode;
+  node?: TrackerNode;
   visibleLayers?: {
     pemanfaatan: boolean;
     danau: boolean;
@@ -29,6 +31,8 @@ interface TelemetryCardProps {
   onToggleLayer?: (layerKey: "pemanfaatan" | "danau" | "jalan" | "hutan" | "fasilitas") => void;
   onTriggerSOS: (id: number) => void;
   onToggleZone: (id: number) => void;
+  onToggleSimulate?: (id: number) => void;
+  onCheckOut?: (id: number) => void;
   onNavigateRegion?: (region: RegionLocation) => void;
 }
 
@@ -38,9 +42,11 @@ const TelemetryCard = memo(function TelemetryCard({
   onToggleLayer,
   onTriggerSOS,
   onToggleZone,
+  onToggleSimulate,
+  onCheckOut,
   onNavigateRegion,
 }: TelemetryCardProps) {
-  const [selectedRegionId, setSelectedRegionId] = useState<string>("plg-center");
+  const [selectedRegionId, setSelectedRegionId] = useState<string>("margahayu-gate");
 
   const handleGo = () => {
     const region = TNWK_REGIONS.find((r) => r.id === selectedRegionId);
@@ -48,6 +54,19 @@ const TelemetryCard = memo(function TelemetryCard({
       onNavigateRegion(region);
     }
   };
+
+  if (!node) {
+    return (
+      <div className="flex flex-col h-full gap-2.5 overflow-hidden">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-2 text-center">
+          <div className="text-xs font-bold text-slate-900">Semua Pengunjung Sudah Check-Out</div>
+          <p className="text-[11px] text-slate-500">
+            Silakan buka menu Registrasi &amp; RFID untuk melakukan demo Check-In pengunjung baru di Gerbang Margahayu.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full gap-2.5 overflow-hidden">
@@ -58,9 +77,22 @@ const TelemetryCard = memo(function TelemetryCard({
             <User className="w-3.5 h-3.5 text-[#104f38]" />
             <span className="text-xs font-bold text-slate-900 tracking-tight">Kontak Resor &amp; Wisatawan</span>
           </div>
-          <span className="text-[11px] font-mono font-medium text-slate-600">
-            Unit 0{node.id}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] tabular-nums font-medium text-slate-600">
+              Unit 0{node.id}
+            </span>
+            {onCheckOut && (
+              <button
+                type="button"
+                onClick={() => onCheckOut(node.id)}
+                title="Check-Out unit tracker ini & simpan ke riwayat"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-[10px] font-semibold text-slate-700 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-2.5 h-2.5" />
+                Check-Out
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="space-y-0.5">
@@ -68,7 +100,7 @@ const TelemetryCard = memo(function TelemetryCard({
             {node.visitorName}
           </div>
           <div className="flex items-center gap-3 text-[11px] text-slate-700 pt-0.5">
-            <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> 0821-7788-9900</span>
+            <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> {node.phone || "0821-7788-9900"}</span>
             <span className="flex items-center gap-1.5"><Mail className="w-3 h-3 text-[#104f38]" /> ranger@waykambas.net</span>
           </div>
         </div>
@@ -95,33 +127,52 @@ const TelemetryCard = memo(function TelemetryCard({
           <div className="text-[11px] text-slate-600 space-y-1 pt-0.5">
             <div className="flex items-center justify-between">
               <span className="text-slate-500">RFID:</span>
-              <span className="font-mono text-slate-800 font-bold">{node.rfidUid}</span>
+              <span className="tabular-nums text-slate-800 font-bold">{node.rfidUid}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">GPS Koordinat:</span>
+              <span className="font-bold text-slate-800 tabular-nums">
+                {node.lat.toFixed(5)}, {node.lng.toFixed(5)}
+              </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Baterai:</span>
               <span className="font-bold text-slate-800">{node.batteryPct}% ({node.batteryMv}mV)</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-500">PDR:</span>
-              <span className="font-bold text-[#104f38]">{node.pdr}%</span>
+              <span className="text-slate-500">PDR / RSSI:</span>
+              <span className="font-bold text-[#104f38]">{node.pdr}% &middot; {node.rssi} dBm</span>
             </div>
           </div>
         </div>
 
-        <div className="pt-1 flex items-center gap-2">
+        <div className="pt-1 flex items-center gap-1.5">
+          {onToggleSimulate && (
+            <button
+              onClick={() => onToggleSimulate(node.id)}
+              className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 ${
+                node.isSimulating
+                  ? "bg-amber-500 hover:bg-amber-600 text-white"
+                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
+              }`}
+            >
+              {node.isSimulating ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              {node.isSimulating ? "Jeda GPS" : "Simulasi GPS"}
+            </button>
+          )}
           <button
             onClick={() => onTriggerSOS(node.id)}
-            className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer ${
+            className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer ${
               node.sos
                 ? "bg-rose-600 text-white hover:bg-rose-700"
                 : "bg-white hover:bg-slate-50 text-slate-700 border border-slate-200"
             }`}
           >
-            {node.sos ? "Reset Emergency SOS" : "Tandai Selesai"}
+            {node.sos ? "Reset SOS" : "Simulasi SOS"}
           </button>
           <button
             onClick={() => onToggleZone(node.id)}
-            className="flex-1 py-1.5 bg-[#104f38] hover:bg-[#0d3f2d] text-white text-xs font-bold rounded-xl transition-all shadow-xs cursor-pointer"
+            className="flex-1 py-1.5 px-2 bg-[#104f38] hover:bg-[#0d3f2d] text-white text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer"
           >
             Simulasi Zona
           </button>

@@ -2,12 +2,16 @@
 
 import React, { useEffect, useRef, memo } from "react";
 import L from "leaflet";
+import { Play, Pause, RotateCcw, Crosshair } from "lucide-react";
 import type { TrackerNode } from "@/lib/types";
+import { MARGAHAYU_GATE_COORDS, SMOOTH_MARGAHAYU_ROUTE } from "@/lib/margahayuRoute";
 
 interface MapViewerProps {
   nodes: TrackerNode[];
   selectedNodeId: number | null;
   onSelectNode: (id: number) => void;
+  onToggleSimulate?: (id: number) => void;
+  onResetGate?: (id: number) => void;
   targetLocation?: { lat: number; lng: number; zoom: number; timestamp?: number } | null;
   visibleLayers?: {
     pemanfaatan: boolean;
@@ -22,14 +26,19 @@ const MapViewer = memo(function MapViewer({
   nodes,
   selectedNodeId,
   onSelectNode,
+  onToggleSimulate,
+  onResetGate,
   targetLocation,
   visibleLayers = { pemanfaatan: true, danau: true, jalan: true, hutan: true, fasilitas: true },
 }: MapViewerProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersRef = useRef<{ [key: number]: L.Marker }>({});
+  const trailsRef = useRef<{ [key: number]: L.Polyline }>({});
+  const plannedRouteRef = useRef<L.Polyline | null>(null);
   const [mapMode, setMapMode] = React.useState<"google-hybrid" | "google-sat" | "topo">("google-hybrid");
   const [streetViewOpen, setStreetViewOpen] = React.useState<boolean>(false);
+  const [followSelected, setFollowSelected] = React.useState<boolean>(true);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const geojsonLayersRef = useRef<{ [key: string]: L.Layer[] }>({
     pemanfaatan: [],
@@ -45,8 +54,9 @@ const MapViewer = memo(function MapViewer({
       mapInstanceRef.current.flyTo(
         [targetLocation.lat, targetLocation.lng],
         targetLocation.zoom,
-        { duration: 1.5 }
+        { duration: 1.2 }
       );
+      setFollowSelected(true);
     }
   }, [targetLocation]);
 
@@ -152,6 +162,39 @@ const MapViewer = memo(function MapViewer({
         console.warn("Gagal memuat GeoJSON real features PLG:", err);
       });
 
+    // Matikan auto-follow bila user menggeser peta secara manual
+    map.on("dragstart", () => {
+      setFollowSelected(false);
+    });
+
+    // Pin Gerbang Awal Check-In: Kantor Resort Margahayu
+    const gateIcon = L.divIcon({
+      html: `
+        <div class="flex items-center justify-center w-8 h-8 rounded-full border-2 border-white bg-[#0d3f2d] text-emerald-200 shadow-lg">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 21h18"/>
+            <path d="M5 21V7l8-4v18"/>
+            <path d="M19 21V11l-6-4"/>
+            <path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/>
+          </svg>
+        </div>
+      `,
+      className: "custom-gate-icon",
+      iconSize: [32, 32],
+      iconAnchor: [16, 16],
+    });
+
+    const gateMarker = L.marker([MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng], {
+      icon: gateIcon,
+    }).addTo(map);
+    gateMarker.bindTooltip("Gerbang Check-In · Kantor Resort Margahayu", {
+      permanent: true,
+      direction: "top",
+      offset: [0, -18],
+      className:
+        "bg-[#104f38]/95 text-white font-sans text-[11px] px-2.5 py-1 rounded-md shadow-md border border-white/20 font-semibold",
+    });
+
     // LoRa Gateway Marker Posko PLG Way Kambas (Terletak di Kantor/Pos Masuk PLG)
     const gatewayIcon = L.divIcon({
       html: `
@@ -238,10 +281,39 @@ const MapViewer = memo(function MapViewer({
     });
   }, [visibleLayers]);
 
-  // Update posisi marker secara efisien tanpa render ulang peta
+  // Update posisi marker, jejak GPS (trail), dan kamera follow secara efisien
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
+
+    const activeIds = new Set(nodes.map((n) => n.id));
+
+    // Hapus marker dan trail node yang sudah check-out
+    Object.keys(markersRef.current).forEach((idKey) => {
+      const idNum = Number(idKey);
+      if (!activeIds.has(idNum)) {
+        markersRef.current[idNum].remove();
+        delete markersRef.current[idNum];
+        if (trailsRef.current[idNum]) {
+          trailsRef.current[idNum].remove();
+          delete trailsRef.current[idNum];
+        }
+      }
+    });
+
+    // Tampilkan preview garis rute jalan tipis bila ada node yang sedang simulasi
+    const anySimulating = nodes.some((n) => n.isSimulating);
+    if (anySimulating && !plannedRouteRef.current) {
+      plannedRouteRef.current = L.polyline(SMOOTH_MARGAHAYU_ROUTE, {
+        color: "#ffffff",
+        weight: 2,
+        opacity: 0.45,
+        dashArray: "6 6",
+      }).addTo(map);
+    } else if (!anySimulating && plannedRouteRef.current) {
+      plannedRouteRef.current.remove();
+      plannedRouteRef.current = null;
+    }
 
     nodes.forEach((node) => {
       const isSelected = selectedNodeId === node.id;
@@ -253,7 +325,31 @@ const MapViewer = memo(function MapViewer({
         ? "bg-amber-500 text-white border-white"
         : "bg-[#104f38] text-white border-white";
 
-      // Marker bulat berangka rapi ala gambar 2 Lamar
+      const trailColor = node.sos || node.zone === "RESTRICTED"
+        ? "#e11d48"
+        : node.zone === "BUFFER"
+        ? "#f59e0b"
+        : "#10b981";
+
+      // Render breadcrumb jejak GPS node bila memiliki > 1 titik
+      if (node.trail && node.trail.length > 1) {
+        if (trailsRef.current[node.id]) {
+          trailsRef.current[node.id].setLatLngs(node.trail);
+          trailsRef.current[node.id].setStyle({ color: trailColor });
+        } else {
+          trailsRef.current[node.id] = L.polyline(node.trail, {
+            color: trailColor,
+            weight: 4,
+            opacity: 0.9,
+            lineCap: "round",
+            lineJoin: "round",
+          }).addTo(map);
+        }
+      } else if (trailsRef.current[node.id]) {
+        trailsRef.current[node.id].remove();
+        delete trailsRef.current[node.id];
+      }
+
       const iconHtml = `
         <div class="relative cursor-pointer group transform-gpu">
           <div class="flex items-center justify-center w-8 h-8 rounded-full border-2 ${statusBg} ${
@@ -262,8 +358,12 @@ const MapViewer = memo(function MapViewer({
             ${node.id}
           </div>
           ${
-            node.sos
-              ? '<span class="absolute -top-1 -right-1 flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-rose-600"></span></span>'
+            node.sos || node.isSimulating
+              ? `<span class="absolute -top-1 -right-1 flex h-3 w-3"><span class="animate-ping absolute inline-flex h-full w-full rounded-full ${
+                  node.sos ? "bg-rose-400" : "bg-emerald-400"
+                } opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 ${
+                  node.sos ? "bg-rose-600" : "bg-emerald-500"
+                }"></span></span>`
               : ""
           }
         </div>
@@ -287,12 +387,18 @@ const MapViewer = memo(function MapViewer({
         marker.bindTooltip(`Unit 0${node.id} - ${node.visitorName}`, {
           direction: "top",
           offset: [0, -18],
-          className: "bg-slate-900/90 text-white font-sans text-xs px-2.5 py-1 rounded-md shadow-md border border-white/10 font-medium",
+          className:
+            "bg-slate-900/90 text-white font-sans text-xs px-2.5 py-1 rounded-md shadow-md border border-white/10 font-medium",
         });
         markersRef.current[node.id] = marker;
       }
+
+      // Ikuti pergerakan node terpilih bila mode follow aktif dan node sedang bergerak
+      if (isSelected && node.isSimulating && followSelected) {
+        map.panTo([node.lat, node.lng], { animate: true, duration: 0.5 });
+      }
     });
-  }, [nodes, selectedNodeId, onSelectNode]);
+  }, [nodes, selectedNodeId, onSelectNode, followSelected]);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
 
@@ -342,6 +448,101 @@ const MapViewer = memo(function MapViewer({
           Street View 360°
         </button>
       </div>
+
+      {/* Floating Live GPS Tracker Control HUD (Pojok Kiri Bawah) */}
+      {!streetViewOpen && selectedNode && (
+        <div className="absolute bottom-3 left-3 md:bottom-4 md:left-4 z-[30] bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl px-3 py-2.5 shadow-md flex flex-wrap items-center gap-3 max-w-[calc(100%-70px)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                selectedNode.isSimulating ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+              }`}
+            />
+            <div className="leading-tight min-w-0">
+              <div className="text-[11px] font-bold text-slate-900 truncate">
+                Unit 0{selectedNode.id} &middot; {selectedNode.visitorName}
+              </div>
+              <div className="text-[10px] text-slate-600 tabular-nums">
+                {selectedNode.lat.toFixed(6)}, {selectedNode.lng.toFixed(6)}
+                {typeof selectedNode.distanceMeters === "number" && (
+                  <span className="ml-1.5 text-[#104f38] font-semibold">
+                    ({Math.round(selectedNode.distanceMeters)} m)
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {onToggleSimulate && (
+              <button
+                type="button"
+                onClick={() => onToggleSimulate(selectedNode.id)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                  selectedNode.isSimulating
+                    ? "bg-amber-500 hover:bg-amber-600 text-white"
+                    : "bg-[#104f38] hover:bg-[#0d3f2d] text-white"
+                }`}
+              >
+                {selectedNode.isSimulating ? (
+                  <>
+                    <Pause className="w-3 h-3" />
+                    Jeda GPS
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3 h-3" />
+                    Gerak GPS
+                  </>
+                )}
+              </button>
+            )}
+
+            {onResetGate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowSelected(true);
+                  onResetGate(selectedNode.id);
+                  if (mapInstanceRef.current) {
+                    mapInstanceRef.current.flyTo(
+                      [MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng],
+                      MARGAHAYU_GATE_COORDS.zoom,
+                      { duration: 0.9 }
+                    );
+                  }
+                }}
+                title="Kembalikan ke Gerbang Kantor Resort Margahayu"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Gerbang
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setFollowSelected(true);
+                if (mapInstanceRef.current) {
+                  mapInstanceRef.current.flyTo([selectedNode.lat, selectedNode.lng], 18, {
+                    duration: 0.8,
+                  });
+                }
+              }}
+              title="Pusatkan kamera ke titik GPS pengunjung"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                followSelected
+                  ? "border-emerald-300 bg-emerald-50 text-[#104f38]"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Crosshair className="w-3 h-3" />
+              Fokus
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Street View 360 Google Maps - Full Bersih Tanpa Banner Apapun */}
       {streetViewOpen && (

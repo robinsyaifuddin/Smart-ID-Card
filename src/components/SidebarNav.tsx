@@ -9,7 +9,6 @@ import {
   Settings,
   HelpCircle,
   X,
-  Compass,
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
@@ -83,9 +82,14 @@ const SidebarNav = memo(function SidebarNav({
               className={`flex items-center gap-3 cursor-pointer ${!isOpen && "mx-auto justify-center"}`}
               title={isOpen ? "Klik untuk ciutkan" : "Klik untuk lebarkan"}
             >
-              <div className="w-10 h-10 rounded-full bg-[#104f38] text-white flex items-center justify-center shadow-xs shrink-0 hover:scale-105 transition-transform">
-                <Compass className="w-5 h-5 text-emerald-200" />
-              </div>
+              <img
+                src="/logo.webp"
+                alt="Smart Visitor ID"
+                width={40}
+                height={40}
+                decoding="async"
+                className="w-10 h-10 object-contain shrink-0 hover:scale-105 transition-transform"
+              />
               {isOpen && (
                 <div className="overflow-hidden">
                   <span className="text-base font-bold text-slate-900 tracking-tight block truncate">
@@ -138,7 +142,7 @@ const SidebarNav = memo(function SidebarNav({
 
                   {/* Badge count when open */}
                   {isOpen && item.badge && (
-                    <span className="text-[11px] font-mono text-slate-500 font-medium shrink-0">
+                    <span className="text-[11px] tabular-nums text-slate-500 font-medium shrink-0">
                       {item.badge}
                     </span>
                   )}
@@ -166,21 +170,21 @@ const SidebarNav = memo(function SidebarNav({
                     <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                     Zona 1: Safe Trekking
                   </span>
-                  <span className="text-[10px] text-slate-400 font-mono">Bebas</span>
+                  <span className="text-[10px] text-slate-400">Bebas</span>
                 </div>
                 <div className="px-3 py-2 rounded-xl text-xs flex items-center justify-between text-slate-700 bg-slate-50 border border-slate-100">
                   <span className="flex items-center gap-2 truncate">
                     <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                     Zona 2: Penyangga
                   </span>
-                  <span className="text-[10px] text-slate-400 font-mono">Ranger</span>
+                  <span className="text-[10px] text-slate-400">Ranger</span>
                 </div>
                 <div className="px-3 py-2 rounded-xl text-xs flex items-center justify-between text-slate-700 bg-slate-50 border border-slate-100">
                   <span className="flex items-center gap-2 truncate">
                     <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                     Zona 3: Inti Bahaya
                   </span>
-                  <span className="text-[10px] text-rose-600 font-medium font-mono">Ketara</span>
+                  <span className="text-[10px] text-rose-600 font-medium">Ketara</span>
                 </div>
               </>
             ) : (

@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { Bell, Menu, Compass } from "lucide-react";
+import { Bell, Menu, User } from "lucide-react";
 
 interface HeaderProps {
   totalVisitors: number;
@@ -20,9 +20,14 @@ const Header = memo(function Header({ totalVisitors, onToggleSidebar }: HeaderPr
         </button>
 
         <div className="lg:hidden flex items-center gap-2">
-          <div className="w-7 h-7 rounded-full bg-[#104f38] text-white flex items-center justify-center shadow-xs">
-            <Compass className="w-4 h-4 text-emerald-200" />
-          </div>
+          <img
+            src="/logo.webp"
+            alt="Smart Visitor ID"
+            width={28}
+            height={28}
+            decoding="async"
+            className="w-7 h-7 object-contain shrink-0"
+          />
           <span className="text-sm font-semibold text-slate-900 tracking-tight">
             Smart Visitor ID
           </span>
@@ -42,17 +47,12 @@ const Header = memo(function Header({ totalVisitors, onToggleSidebar }: HeaderPr
 
         {/* User Profile */}
         <div className="flex items-center gap-2 pl-1">
-          <div className="w-8 h-8 rounded-full bg-slate-200 overflow-hidden ring-1 ring-slate-200 shrink-0">
-            <img
-              src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
-              alt="Owner"
-              className="w-full h-full object-cover"
-            />
+          <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
+            <User className="w-4 h-4" />
           </div>
-          <div className="hidden sm:block text-left leading-tight">
-            <div className="text-[10px] text-slate-600 font-medium">Operator</div>
-            <div className="text-xs font-semibold text-slate-900">Rakatul Ratul</div>
-          </div>
+          <span className="hidden sm:block text-xs font-semibold text-slate-900">
+            Petugas Konservasi
+          </span>
         </div>
       </div>
     </header>
