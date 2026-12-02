@@ -84,7 +84,7 @@ const AnalyticsReport = memo(function AnalyticsReport({
           lastLng: n.lng,
         })),
         ...checkedOutVisitors,
-      ].sort((a, b) => b.checkIn.localeCompare(a.checkIn)),
+      ],
     [nodes, checkedOutVisitors]
   );
 

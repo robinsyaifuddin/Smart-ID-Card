@@ -9,7 +9,7 @@
 
 :root {
   --background: #f8fafc;
-  --foreground: #0f172a;
+  --foreground: #000000;
 }
 
 html,
@@ -20,17 +20,21 @@ body {
 body {
   background: #f8fafc;
   min-height: 100vh;
-  color: #0f172a;
+  color: #000000;
   overflow-x: hidden;
   letter-spacing: -0.01em;
 }
 
-/* Standar font weight seragam: semi-bold medium halus (maksimal 600) */
+/* Standar font weight: tegas & jelas terbaca */
 b, strong, .font-bold, .font-extrabold, .font-black {
+  font-weight: 700;
+}
+
+.font-semibold {
   font-weight: 600;
 }
 
-.font-medium, .font-semibold {
+.font-medium {
   font-weight: 500;
 }
 
@@ -40,13 +44,17 @@ b, strong, .font-bold, .font-extrabold, .font-black {
 
 /* Standarisasi kontras teks */
 .text-muted-foreground {
-  color: #64748b;
+  color: #334155;
 }
 
 /* Seluruh teks, angka, badge, form, dan kode seragam menggunakan Poppins */
 code, pre, kbd, samp, .font-mono, .font-serif,
 input, textarea, select, button {
   font-family: var(--font-poppins), "Poppins", sans-serif !important;
+}
+
+button {
+  font-weight: 700;
 }
 
 /* Custom crisp Leaflet styling for light conservation theme */
@@ -112,7 +120,7 @@ nextjs-portal,
   gap: 0.5rem;
   background-color: #0f172a;
   color: #ffffff;
-  font-weight: 500;
+  font-weight: 700;
   font-size: 0.8125rem;
   padding: 0.55rem 1rem;
   border-radius: 0.625rem;
@@ -135,20 +143,20 @@ nextjs-portal,
   justify-content: center;
   gap: 0.5rem;
   background-color: #ffffff;
-  color: #0f172a;
-  font-weight: 500;
+  color: #000000;
+  font-weight: 700;
   font-size: 0.8125rem;
   padding: 0.45rem 0.85rem;
   border-radius: 0.625rem;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #cbd5e1;
   box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03);
   transition: all 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .btn-secondary:hover {
   background-color: #f8fafc;
-  border-color: #cbd5e1;
-  color: #0f172a;
+  border-color: #94a3b8;
+  color: #000000;
 }
 
 .btn-secondary:active {
@@ -162,7 +170,7 @@ nextjs-portal,
   gap: 0.5rem;
   background-color: #ffffff;
   color: #e11d48;
-  font-weight: 500;
+  font-weight: 700;
   font-size: 0.8125rem;
   padding: 0.45rem 0.85rem;
   border-radius: 0.625rem;

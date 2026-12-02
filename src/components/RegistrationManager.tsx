@@ -154,24 +154,6 @@ const RegistrationManager = memo(function RegistrationManager({
           </span>
         ),
       },
-      {
-        id: "action",
-        header: "Aksi Gerbang",
-        align: "right",
-        excludeFromExport: true,
-        exportValue: () => "",
-        render: (v) => (
-          <button
-            type="button"
-            onClick={() => handleExecuteCheckOut(v.id, v.name, v.trackerId)}
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium py-1 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
-            title="Selesaikan Check-Out dan lepas unit tracker"
-          >
-            <LogOut className="w-3 h-3 text-slate-500" />
-            Check-Out
-          </button>
-        ),
-      },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [onCheckOutSuccess]
@@ -342,6 +324,7 @@ const RegistrationManager = memo(function RegistrationManager({
 
   const disconnectSerialReader = useCallback(async () => {
     keepReadingRef.current = false;
+    setFormRfid("");
     try {
       if (readerRef.current) {
         await readerRef.current.cancel();
@@ -552,39 +535,10 @@ const RegistrationManager = memo(function RegistrationManager({
 
       {/* MAIN DUAL-ACTION GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* PANEL KIRI (5 Kolom): Form Gerbang Masuk & Keluar Berbasis Tab */}
+        {/* PANEL KIRI (5 Kolom): Form Gerbang Masuk */}
         <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
-          {/* TAB PILIHAN MODE: CHECK-IN VS CHECK-OUT */}
-          <div className="p-1 bg-slate-100 rounded-xl grid grid-cols-2 gap-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setGateMode("checkin")}
-              className={`py-2 px-3 rounded-lg font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                gateMode === "checkin"
-                  ? "bg-white text-slate-900 shadow-2xs font-semibold"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5 text-slate-700" />
-              Masuk
-            </button>
-            <button
-              type="button"
-              onClick={() => setGateMode("checkout")}
-              className={`py-2 px-3 rounded-lg font-medium flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                gateMode === "checkout"
-                  ? "bg-white text-slate-900 shadow-2xs font-semibold"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <LogOut className="w-3.5 h-3.5 text-slate-700" />
-              Keluar
-            </button>
-          </div>
-
-          {/* MODE 1: FORM CHECK-IN */}
-          {gateMode === "checkin" && (
-            <form onSubmit={handleRegisterCheckIn} className="space-y-3.5 text-xs">
+          {/* FORM CHECK-IN */}
+          <form onSubmit={handleRegisterCheckIn} className="space-y-3.5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 font-medium mb-1.5">
@@ -638,9 +592,12 @@ const RegistrationManager = memo(function RegistrationManager({
                 <div className="flex gap-2">
                   <input
                     type="text"
+                    readOnly
+                    required
                     value={formRfid}
-                    onChange={(e) => setFormRfid(e.target.value)}
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 tabular-nums text-xs text-slate-800 font-medium"
+                    placeholder="Menunggu scan kartu RFID..."
+                    title="Otomatis terisi saat kartu RFID dipindai"
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-100 tabular-nums text-xs text-slate-700 font-medium cursor-not-allowed select-none focus:outline-none"
                   />
                   <button
                     type="button"
@@ -687,14 +644,13 @@ const RegistrationManager = memo(function RegistrationManager({
 
               <button
                 type="submit"
-                disabled={availableTrackers.length === 0}
-                className="btn-primary w-full py-2.5 text-xs shadow-xs justify-center font-medium mt-1 cursor-pointer disabled:opacity-50"
+                disabled={availableTrackers.length === 0 || !formRfid.trim() || !/\d/.test(formRfid)}
+                className="btn-primary w-full py-2.5 text-xs shadow-xs justify-center font-medium mt-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <UserCheck className="w-4 h-4" />
-                Konfirmasi Masuk &amp; Tampilkan di Peta
+                Konfirmasi Masuk
               </button>
             </form>
-          )}
 
           {/* MODE 2: TAP EXPRESS CHECK-OUT */}
           {gateMode === "checkout" && (
