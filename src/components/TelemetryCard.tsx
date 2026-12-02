@@ -70,112 +70,115 @@ const TelemetryCard = memo(function TelemetryCard({
 
   return (
     <div className="flex flex-col h-full gap-2.5 overflow-hidden">
-      {/* 1. Kontak Resor & Wisatawan */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 md:p-3.5 shadow-sm space-y-1.5 shrink-0">
-        <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <User className="w-3.5 h-3.5 text-[#104f38]" />
-            <span className="text-xs font-bold text-slate-900 tracking-tight">Kontak Resor &amp; Wisatawan</span>
+      {/* 1 & 2. Kontak Resor & Wisatawan + Status Telemetri & Keamanan (1 Shape Bersatu) */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 md:p-3.5 shadow-sm space-y-2.5 shrink-0">
+        {/* Kontak Resor & Wisatawan */}
+        <div className="space-y-1.5 pb-2.5 border-b border-slate-100">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <User className="w-3.5 h-3.5 text-[#104f38]" />
+              <span className="text-xs font-bold text-slate-900 tracking-tight">Kontak Resor &amp; Wisatawan</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] tabular-nums font-medium text-slate-600">
+                Unit 0{node.id}
+              </span>
+              {onCheckOut && (
+                <button
+                  type="button"
+                  onClick={() => onCheckOut(node.id)}
+                  title="Check-Out unit tracker ini & simpan ke riwayat"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-[10px] font-semibold text-slate-700 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-2.5 h-2.5" />
+                  Check-Out
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] tabular-nums font-medium text-slate-600">
-              Unit 0{node.id}
+
+          <div className="space-y-0.5">
+            <div className="text-sm font-bold text-slate-900 leading-tight">
+              {node.visitorName}
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-slate-700 pt-0.5">
+              <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> {node.phone || "0821-7788-9900"}</span>
+              <span className="flex items-center gap-1.5"><Mail className="w-3 h-3 text-[#104f38]" /> ranger@waykambas.net</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Status Telemetri & Keamanan */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Radio className="w-3.5 h-3.5 text-[#104f38]" />
+              <span className="text-xs font-bold text-slate-900 tracking-tight">Status Telemetri &amp; Keamanan</span>
+            </div>
+            <span className={`text-[11px] font-medium ${node.zone === "RESTRICTED" ? "text-rose-600" : "text-emerald-700"}`}>
+              &bull; {node.zone === "RESTRICTED" ? "Perimeter Alert" : "Aman"}
             </span>
-            {onCheckOut && (
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-slate-800">
+              {node.zone === "RESTRICTED"
+                ? "Pelanggaran Perimeter: Berada di Zona Inti"
+                : "Dalam Batas Jalur Trekking Resmi"}
+            </div>
+            <div className="text-[11px] text-slate-600 space-y-1 pt-0.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">RFID:</span>
+                <span className="tabular-nums text-slate-800 font-bold">{node.rfidUid}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">GPS Koordinat:</span>
+                <span className="font-bold text-slate-800 tabular-nums">
+                  {node.lat.toFixed(5)}, {node.lng.toFixed(5)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Baterai:</span>
+                <span className="font-bold text-slate-800">{node.batteryPct}% ({node.batteryMv}mV)</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">PDR / RSSI:</span>
+                <span className="font-bold text-[#104f38]">{node.pdr}% &middot; {node.rssi} dBm</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-1 flex items-center gap-1.5">
+            {onToggleSimulate && (
               <button
-                type="button"
-                onClick={() => onCheckOut(node.id)}
-                title="Check-Out unit tracker ini & simpan ke riwayat"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-[10px] font-semibold text-slate-700 transition-colors cursor-pointer"
+                onClick={() => onToggleSimulate(node.id)}
+                className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 ${
+                  node.isSimulating
+                    ? "bg-amber-500 hover:bg-amber-600 text-white"
+                    : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                }`}
               >
-                <LogOut className="w-2.5 h-2.5" />
-                Check-Out
+                {node.isSimulating ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                {node.isSimulating ? "Jeda GPS" : "Simulasi GPS"}
               </button>
             )}
-          </div>
-        </div>
-
-        <div className="space-y-0.5">
-          <div className="text-sm font-bold text-slate-900 leading-tight">
-            {node.visitorName}
-          </div>
-          <div className="flex items-center gap-3 text-[11px] text-slate-700 pt-0.5">
-            <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> {node.phone || "0821-7788-9900"}</span>
-            <span className="flex items-center gap-1.5"><Mail className="w-3 h-3 text-[#104f38]" /> ranger@waykambas.net</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Status Telemetri & Keamanan */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 md:p-3.5 shadow-sm space-y-2 shrink-0">
-        <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <Radio className="w-3.5 h-3.5 text-[#104f38]" />
-            <span className="text-xs font-bold text-slate-900 tracking-tight">Status Telemetri &amp; Keamanan</span>
-          </div>
-          <span className={`text-[11px] font-medium ${node.zone === "RESTRICTED" ? "text-rose-600" : "text-emerald-700"}`}>
-            &bull; {node.zone === "RESTRICTED" ? "Perimeter Alert" : "Aman"}
-          </span>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="text-xs font-bold text-slate-800">
-            {node.zone === "RESTRICTED"
-              ? "Pelanggaran Perimeter: Berada di Zona Inti"
-              : "Dalam Batas Jalur Trekking Resmi"}
-          </div>
-          <div className="text-[11px] text-slate-600 space-y-1 pt-0.5">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">RFID:</span>
-              <span className="tabular-nums text-slate-800 font-bold">{node.rfidUid}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">GPS Koordinat:</span>
-              <span className="font-bold text-slate-800 tabular-nums">
-                {node.lat.toFixed(5)}, {node.lng.toFixed(5)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">Baterai:</span>
-              <span className="font-bold text-slate-800">{node.batteryPct}% ({node.batteryMv}mV)</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-500">PDR / RSSI:</span>
-              <span className="font-bold text-[#104f38]">{node.pdr}% &middot; {node.rssi} dBm</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="pt-1 flex items-center gap-1.5">
-          {onToggleSimulate && (
             <button
-              onClick={() => onToggleSimulate(node.id)}
-              className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 ${
-                node.isSimulating
-                  ? "bg-amber-500 hover:bg-amber-600 text-white"
-                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
+              onClick={() => onTriggerSOS(node.id)}
+              className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer ${
+                node.sos
+                  ? "bg-rose-600 text-white hover:bg-rose-700"
+                  : "bg-white hover:bg-slate-50 text-slate-700 border border-slate-200"
               }`}
             >
-              {node.isSimulating ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-              {node.isSimulating ? "Jeda GPS" : "Simulasi GPS"}
+              {node.sos ? "Reset SOS" : "Simulasi SOS"}
             </button>
-          )}
-          <button
-            onClick={() => onTriggerSOS(node.id)}
-            className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer ${
-              node.sos
-                ? "bg-rose-600 text-white hover:bg-rose-700"
-                : "bg-white hover:bg-slate-50 text-slate-700 border border-slate-200"
-            }`}
-          >
-            {node.sos ? "Reset SOS" : "Simulasi SOS"}
-          </button>
-          <button
-            onClick={() => onToggleZone(node.id)}
-            className="flex-1 py-1.5 px-2 bg-[#104f38] hover:bg-[#0d3f2d] text-white text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer"
-          >
-            Simulasi Zona
-          </button>
+            <button
+              onClick={() => onToggleZone(node.id)}
+              className="flex-1 py-1.5 px-2 bg-[#104f38] hover:bg-[#0d3f2d] text-white text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer"
+            >
+              Simulasi Zona
+            </button>
+          </div>
         </div>
       </div>
 

@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { Bell, Menu, User } from "lucide-react";
+import { Menu, User } from "lucide-react";
 
 interface HeaderProps {
   totalVisitors: number;
@@ -34,19 +34,10 @@ const Header = memo(function Header({ totalVisitors, onToggleSidebar }: HeaderPr
         </div>
       </div>
 
-      {/* Right Controls: Bell pill + User Profile */}
+      {/* Right Controls: User Profile */}
       <div className="flex items-center gap-3">
-        {/* Notification Bell */}
-        <button
-          className="w-8 h-8 rounded-full border border-slate-200/80 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 transition-colors shadow-2xs relative cursor-pointer"
-          aria-label="Alerts"
-        >
-          <Bell className="w-4 h-4 text-slate-700" />
-          <span className="w-2 h-2 rounded-full bg-rose-500 absolute top-1.5 right-1.5 border-2 border-white" />
-        </button>
-
         {/* User Profile */}
-        <div className="flex items-center gap-2 pl-1">
+        <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0">
             <User className="w-4 h-4" />
           </div>

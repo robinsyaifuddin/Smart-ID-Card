@@ -4,7 +4,6 @@ import {
   CreditCard,
   Clock,
   CheckCircle2,
-  Search,
   ArrowRight,
   UserCheck,
   Users,
@@ -21,6 +20,7 @@ import {
 } from "lucide-react";
 import type { TrackerNode, VisitorHistoryRecord } from "@/lib/types";
 import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
+import ExcelDataTable, { type ExcelColumnDef, type ExcelFilterDef } from "@/components/ExcelDataTable";
 
 interface RegistrationManagerProps {
   nodes?: TrackerNode[];
@@ -49,7 +49,6 @@ const RegistrationManager = memo(function RegistrationManager({
 
   // Quick Check-Out Tap State
   const [checkoutScanUid, setCheckoutScanUid] = useState("");
-  const [searchFilter, setSearchFilter] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
   // Sinkronkan pengunjung aktif langsung dari nodes agar konsisten antar tab
@@ -87,18 +86,113 @@ const RegistrationManager = memo(function RegistrationManager({
     ? formTracker
     : String(availableTrackers[0] ?? "");
 
-  // Filtered active table list
-  const filteredActiveVisitors = useMemo(() => {
-    if (!searchFilter.trim()) return activeVisitors;
-    const q = searchFilter.toLowerCase();
-    return activeVisitors.filter(
-      (v) =>
-        v.name.toLowerCase().includes(q) ||
-        v.phone.toLowerCase().includes(q) ||
-        v.rfidUid.toLowerCase().includes(q) ||
-        (v.trackerId && `unit ${v.trackerId}`.includes(q))
-    );
-  }, [activeVisitors, searchFilter]);
+  const activeTableColumns: ExcelColumnDef<VisitorHistoryRecord>[] = useMemo(
+    () => [
+      {
+        id: "name",
+        header: "Wisatawan",
+        sortValue: (v) => v.name,
+        exportValue: (v) => v.name,
+        render: (v) => (
+          <div>
+            <div className="font-semibold text-slate-900">{v.name}</div>
+            <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">{v.phone}</div>
+          </div>
+        ),
+      },
+      {
+        id: "phone",
+        header: "No. HP",
+        sortValue: (v) => v.phone,
+        exportValue: (v) => v.phone,
+        render: (v) => <span className="tabular-nums text-[11px] text-slate-600">{v.phone}</span>,
+      },
+      {
+        id: "rfid",
+        header: "RFID UID",
+        sortValue: (v) => v.rfidUid,
+        exportValue: (v) => v.rfidUid,
+        render: (v) => <span className="tabular-nums font-mono text-[11px] text-slate-600">{v.rfidUid}</span>,
+      },
+      {
+        id: "tracker",
+        header: "Unit",
+        sortValue: (v) => v.trackerId ?? 999,
+        exportValue: (v) => (v.trackerId ? `Unit 0${v.trackerId}` : "-"),
+        render: (v) =>
+          v.trackerId ? (
+            <span className="tabular-nums text-slate-700 font-medium whitespace-nowrap">
+              Unit 0{v.trackerId}
+            </span>
+          ) : (
+            <span className="text-slate-400">-</span>
+          ),
+      },
+      {
+        id: "checkIn",
+        header: "Jam Masuk",
+        sortValue: (v) => v.checkIn,
+        exportValue: (v) => v.checkIn,
+        render: (v) => <span className="text-slate-600 text-xs tabular-nums whitespace-nowrap">{v.checkIn}</span>,
+      },
+      {
+        id: "duration",
+        header: "Status GPS",
+        sortValue: (v) => v.duration || "Aktif",
+        exportValue: (v) => v.duration || "Aktif",
+        render: (v) => (
+          <span className="text-xs tabular-nums text-slate-500 whitespace-nowrap">
+            {v.duration || "Aktif"}
+          </span>
+        ),
+      },
+      {
+        id: "action",
+        header: "Aksi Gerbang",
+        align: "right",
+        excludeFromExport: true,
+        exportValue: () => "",
+        render: (v) => (
+          <button
+            type="button"
+            onClick={() => handleExecuteCheckOut(v.id, v.name, v.trackerId)}
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium py-1 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+            title="Selesaikan Check-Out dan lepas unit tracker"
+          >
+            <LogOut className="w-3 h-3 text-slate-500" />
+            Check-Out
+          </button>
+        ),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onCheckOutSuccess]
+  );
+
+  const activeTableFilters: ExcelFilterDef<VisitorHistoryRecord>[] = useMemo(
+    () => [
+      {
+        id: "zone",
+        label: "Zona",
+        options: [
+          { value: "SAFE", label: "Zona 1 (Safe)" },
+          { value: "BUFFER", label: "Zona 2 (Penyangga)" },
+          { value: "RESTRICTED", label: "Zona 3 (Bahaya)" },
+        ],
+        predicate: (v, val) => (v.lastZone ?? "SAFE") === val,
+      },
+      {
+        id: "gps",
+        label: "GPS",
+        options: [
+          { value: "Live GPS", label: "Live GPS" },
+          { value: "Aktif", label: "Standby" },
+        ],
+        predicate: (v, val) => (v.duration ?? "Aktif") === val,
+      },
+    ],
+    []
+  );
 
   const handleRegisterCheckIn = (e: React.FormEvent) => {
     e.preventDefault();
@@ -494,100 +588,30 @@ const RegistrationManager = memo(function RegistrationManager({
         </div>
 
         {/* PANEL KANAN (7 Kolom): Tabel Pengunjung Aktif di Dalam Kawasan */}
-        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pb-3 border-b border-slate-100">
-            <div>
-              <h3 className="text-xs font-semibold text-slate-900 tracking-tight flex items-center gap-2">
+        <div className="lg:col-span-7">
+          <ExcelDataTable
+            title={
+              <span className="flex items-center gap-2">
                 <span>Wisatawan Aktif di Dalam Kawasan</span>
                 <span className="text-xs text-slate-500 font-normal">
                   ({activeVisitors.length} Terlacak)
                 </span>
-              </h3>
-              <p className="text-[11px] text-slate-500 font-normal mt-0.5">
-                Daftar rombongan yang saat ini masih memegang tracker dan belum check-out.
-              </p>
-            </div>
-
-            {/* Search Box */}
-            <div className="relative w-full sm:w-56">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchFilter}
-                onChange={(e) => setSearchFilter(e.target.value)}
-                placeholder="Cari nama, HP, atau unit..."
-                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-slate-400 focus:ring-1 focus:ring-slate-400 bg-slate-50/50 placeholder:text-slate-400"
-              />
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200/80 text-slate-400 font-sans text-xs">
-                  <th className="pb-2.5 font-medium">Wisatawan</th>
-                  <th className="pb-2.5 font-medium text-[11px]">RFID UID</th>
-                  <th className="pb-2.5 font-medium">Unit Tracker</th>
-                  <th className="pb-2.5 font-medium">Jam Masuk</th>
-                  <th className="pb-2.5 font-medium">Durasi</th>
-                  <th className="pb-2.5 font-medium text-right">Aksi Gerbang</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredActiveVisitors.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
-                      Tidak ada pengunjung aktif yang cocok dengan pencarian.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredActiveVisitors.map((v) => (
-                    <tr key={v.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="py-3">
-                        <div className="font-semibold text-slate-900">{v.name}</div>
-                        <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">{v.phone}</div>
-                      </td>
-                      <td className="py-3 tabular-nums text-[11px] text-slate-600">{v.rfidUid}</td>
-                      <td className="py-3 text-xs">
-                        {v.trackerId ? (
-                          <span className="tabular-nums text-slate-700 font-medium">
-                            Unit 0{v.trackerId}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        )}
-                      </td>
-                      <td className="py-3 text-slate-600 text-xs tabular-nums">{v.checkIn}</td>
-                      <td className="py-3 text-xs tabular-nums text-slate-500">
-                        {v.duration || "Aktif"}
-                      </td>
-                      <td className="py-3 text-right">
-                        <button
-                          onClick={() => handleExecuteCheckOut(v.id, v.name, v.trackerId)}
-                          className="inline-flex items-center gap-1.5 text-[11px] font-medium py-1 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors shadow-2xs cursor-pointer"
-                          title="Selesaikan Check-Out dan lepas unit tracker"
-                        >
-                          <LogOut className="w-3 h-3 text-slate-500" />
-                          Check-Out
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Catatan Kaki: Kumpulan Log Riwayat ada di Analitik */}
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-            <span>
-              Menampilkan {filteredActiveVisitors.length} pengunjung aktif di kawasan TNWK
-            </span>
-            <span className="text-slate-500">
-              Riwayat lengkap &amp; log historis tersedia di menu{" "}
-              <strong className="font-medium text-slate-700">Laporan &amp; Analitik</strong>
-            </span>
-          </div>
+              </span>
+            }
+            subtitle="Daftar rombongan yang saat ini masih memegang tracker dan belum check-out."
+            rows={activeVisitors}
+            getRowKey={(v) => v.id}
+            columns={activeTableColumns}
+            getSearchText={(v) =>
+              `${v.name} ${v.phone} ${v.rfidUid} ${v.trackerId ? `unit 0${v.trackerId} unit ${v.trackerId}` : ""} ${v.checkIn} ${v.duration ?? ""}`
+            }
+            searchPlaceholder="Cari nama, HP, RFID, atau unit..."
+            filters={activeTableFilters}
+            exportFilename="wisatawan-aktif-tnwk.xlsx"
+            exportSheetName="Wisatawan Aktif"
+            defaultPageSize={5}
+            emptyMessage="Tidak ada pengunjung aktif yang cocok dengan pencarian."
+          />
         </div>
       </div>
     </div>

@@ -121,20 +121,20 @@ const SidebarNav = memo(function SidebarNav({
                   key={item.id}
                   onClick={() => onSelectTab(item.id)}
                   title={item.label}
-                  className={`w-full flex items-center rounded-xl text-xs transition-all relative group cursor-pointer ${
+                  className={`flex items-center rounded-full text-xs transition-all relative group cursor-pointer ${
                     isOpen
-                      ? "justify-between px-3 py-2.5"
-                      : "justify-center p-3"
+                      ? "w-full justify-between px-3 py-2.5"
+                      : "w-10 h-10 mx-auto justify-center"
                   } ${
                     isActive
-                      ? "bg-slate-100 text-slate-900 font-semibold"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-normal"
+                      ? "bg-slate-200/75 text-slate-900 font-semibold"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-normal"
                   }`}
                 >
                   <div className="flex items-center gap-3">
                     <Icon
                       className={`w-5 h-5 shrink-0 transition-colors ${
-                        isActive ? "text-slate-900" : "text-slate-400 group-hover:text-slate-700"
+                        isActive ? "text-[#104f38]" : "text-emerald-600 group-hover:text-[#104f38]"
                       }`}
                     />
                     {isOpen && <span className="truncate">{item.label}</span>}
