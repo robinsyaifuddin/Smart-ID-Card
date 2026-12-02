@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Header from "./Header";
 import SidebarNav, { ActiveTabType } from "./SidebarNav";
 import TelemetryCard, { RegionLocation } from "./TelemetryCard";
@@ -47,6 +47,23 @@ export default function DashboardClient() {
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [incidentLogs, setIncidentLogs] = useState<IncidentLog[]>(INITIAL_LOGS);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const nodesRef = useRef<TrackerNode[]>(INITIAL_NODES);
+
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+
+  const postJson = useCallback(async (url: string, payload?: unknown) => {
+    try {
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      });
+    } catch {
+      // Tetap responsif jika server DB lokal sedang berhenti
+    }
+  }, []);
   const [targetLocation, setTargetLocation] = useState<{
     lat: number;
     lng: number;
@@ -61,14 +78,42 @@ export default function DashboardClient() {
     fasilitas: true,
   });
 
-  // Muat state tersimpan dari LocalStorage sekali setelah mount (aman untuk SSR/Hydration)
+  // Muat state awal dari MySQL (XAMPP smartvisitor), fallback ke LocalStorage jika DB mati
   useEffect(() => {
-    const saved = loadDemoState();
-    setNodes(saved.nodes);
-    setCheckedOutVisitors(saved.checkedOutVisitors);
-    setIncidentLogs(saved.incidentLogs);
-    setSelectedNodeId(saved.selectedNodeId);
-    setIsHydrated(true);
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/dashboard", { cache: "no-store" });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            nodes?: TrackerNode[];
+            checkedOutVisitors?: VisitorHistoryRecord[];
+            incidentLogs?: IncidentLog[];
+          };
+          if (active && data.ok && Array.isArray(data.nodes)) {
+            setNodes(data.nodes);
+            setCheckedOutVisitors(data.checkedOutVisitors ?? []);
+            setIncidentLogs(data.incidentLogs ?? []);
+            setSelectedNodeId(data.nodes[0]?.id ?? null);
+            setIsHydrated(true);
+            return;
+          }
+        }
+      } catch {
+        // Fallback ke LocalStorage
+      }
+      if (!active) return;
+      const saved = loadDemoState();
+      setNodes(saved.nodes);
+      setCheckedOutVisitors(saved.checkedOutVisitors);
+      setIncidentLogs(saved.incidentLogs);
+      setSelectedNodeId(saved.selectedNodeId);
+      setIsHydrated(true);
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Simpan setiap perubahan simulasi (Check-In, pergerakan GPS, Check-Out, Log) ke LocalStorage
@@ -120,31 +165,56 @@ export default function DashboardClient() {
         lastLng: target.lng,
       };
 
+      const logItem: IncidentLog = {
+        id: `log-${Date.now()}`,
+        time: checkOutTimeStr,
+        text: `Check-out selesai: ${target.visitorName} (Unit 0${target.id}) mengembalikan kartu & tracker. Jarak jelajah ${Math.round(
+          target.distanceMeters ?? 0
+        )} m.`,
+        type: "info",
+        unitId: target.id,
+        lat: target.lat,
+        lng: target.lng,
+      };
+
       const remaining = nodes.filter((n) => n.id !== trackerId);
       setNodes(remaining);
       setCheckedOutVisitors((prev) => [historyItem, ...prev]);
       if (selectedNodeId === trackerId) {
         setSelectedNodeId(remaining[0]?.id ?? null);
       }
-      setIncidentLogs((prev) => [
-        {
-          id: `log-${Date.now()}`,
-          time: checkOutTimeStr,
-          text: `Check-out selesai: ${target.visitorName} (Unit 0${target.id}) mengembalikan kartu & tracker. Jarak jelajah ${Math.round(
-            target.distanceMeters ?? 0
-          )} m.`,
-          type: "info",
-          unitId: target.id,
-          lat: target.lat,
-          lng: target.lng,
-        },
-        ...prev,
-      ]);
+      setIncidentLogs((prev) => [logItem, ...prev]);
+      void postJson("/api/visitors/checkout", {
+        trackerId,
+        historyItem,
+        log: logItem,
+      });
     },
-    [nodes, selectedNodeId]
+    [nodes, selectedNodeId, postJson]
   );
 
-  const handleResetDemo = useCallback(() => {
+  const handleResetDemo = useCallback(async () => {
+    try {
+      const res = await fetch("/api/demo/reset", { method: "POST" });
+      if (res.ok) {
+        const fresh = (await res.json()) as {
+          ok?: boolean;
+          nodes?: TrackerNode[];
+          checkedOutVisitors?: VisitorHistoryRecord[];
+          incidentLogs?: IncidentLog[];
+        };
+        if (fresh.ok && Array.isArray(fresh.nodes)) {
+          setNodes(fresh.nodes);
+          setCheckedOutVisitors(fresh.checkedOutVisitors ?? []);
+          setIncidentLogs(fresh.incidentLogs ?? []);
+          setSelectedNodeId(fresh.nodes[0]?.id ?? null);
+          setTargetLocation(null);
+          return;
+        }
+      }
+    } catch {
+      // Fallback ke LocalStorage
+    }
     const fresh = resetDemoState();
     setNodes(fresh.nodes);
     setCheckedOutVisitors(fresh.checkedOutVisitors);
@@ -155,66 +225,66 @@ export default function DashboardClient() {
 
   const handleTriggerSOS = (nodeId: number) => {
     const target = nodes.find((n) => n.id === nodeId);
-    setNodes((prev) =>
-      prev.map((n) => (n.id === nodeId ? { ...n, sos: !n.sos } : n))
-    );
-    if (target) {
-      const timeStr =
-        new Date().toLocaleTimeString("id-ID", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }) + " WIB";
-      setIncidentLogs((prev) => [
-        {
-          id: `log-${Date.now()}`,
-          time: timeStr,
-          text: !target.sos
-            ? `DARURAT SOS diaktifkan oleh Unit 0${target.id} (${target.visitorName}) di koordinat ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}.`
-            : `Status SOS Unit 0${target.id} (${target.visitorName}) telah di-reset oleh operator.`,
-          type: !target.sos ? "danger" : "info",
-          unitId: target.id,
-          lat: target.lat,
-          lng: target.lng,
-        },
-        ...prev,
-      ]);
-    }
+    if (!target) return;
+
+    const nextSos = !target.sos;
+    const updatedNode: TrackerNode = { ...target, sos: nextSos };
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updatedNode : n)));
+
+    const timeStr =
+      new Date().toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }) + " WIB";
+    const logItem: IncidentLog = {
+      id: `log-${Date.now()}`,
+      time: timeStr,
+      text: nextSos
+        ? `DARURAT SOS diaktifkan oleh Unit 0${target.id} (${target.visitorName}) di koordinat ${target.lat.toFixed(5)}, ${target.lng.toFixed(5)}.`
+        : `Status SOS Unit 0${target.id} (${target.visitorName}) telah di-reset oleh operator.`,
+      type: nextSos ? "danger" : "info",
+      unitId: target.id,
+      lat: target.lat,
+      lng: target.lng,
+    };
+    setIncidentLogs((prev) => [logItem, ...prev]);
+    void postJson("/api/incidents", { node: updatedNode, log: logItem });
   };
 
   const handleToggleZone = (nodeId: number) => {
     const target = nodes.find((n) => n.id === nodeId);
-    let nextZoneVal: TrackerNode["zone"] = "SAFE";
-    setNodes((prev) =>
-      prev.map((n) => {
-        if (n.id !== nodeId) return n;
-        nextZoneVal =
-          n.zone === "SAFE"
-            ? "BUFFER"
-            : n.zone === "BUFFER"
-            ? "RESTRICTED"
-            : "SAFE";
-        return { ...n, zone: nextZoneVal };
-      })
-    );
-    if (target) {
-      const timeStr =
-        new Date().toLocaleTimeString("id-ID", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }) + " WIB";
-      setIncidentLogs((prev) => [
-        {
-          id: `log-${Date.now()}`,
-          time: timeStr,
-          text: `Simulasi zona Unit 0${target.id} (${target.visitorName}) berubah ke ${nextZoneVal}.`,
-          type: nextZoneVal === "RESTRICTED" ? "danger" : nextZoneVal === "BUFFER" ? "warning" : "info",
-          unitId: target.id,
-          lat: target.lat,
-          lng: target.lng,
-        },
-        ...prev,
-      ]);
-    }
+    if (!target) return;
+
+    const nextZoneVal: TrackerNode["zone"] =
+      target.zone === "SAFE"
+        ? "BUFFER"
+        : target.zone === "BUFFER"
+        ? "RESTRICTED"
+        : "SAFE";
+    const updatedNode: TrackerNode = { ...target, zone: nextZoneVal };
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updatedNode : n)));
+
+    const timeStr =
+      new Date().toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }) + " WIB";
+    const logItem: IncidentLog = {
+      id: `log-${Date.now()}`,
+      time: timeStr,
+      text: `Simulasi zona Unit 0${target.id} (${target.visitorName}) berubah ke ${nextZoneVal}.`,
+      type:
+        nextZoneVal === "RESTRICTED"
+          ? "danger"
+          : nextZoneVal === "BUFFER"
+          ? "warning"
+          : "info",
+      unitId: target.id,
+      lat: target.lat,
+      lng: target.lng,
+    };
+    setIncidentLogs((prev) => [logItem, ...prev]);
+    void postJson("/api/incidents", { node: updatedNode, log: logItem });
   };
 
   const handleNavigateRegion = useCallback((region: RegionLocation) => {
@@ -272,27 +342,36 @@ export default function DashboardClient() {
     );
   }, []);
 
-  const handleResetGate = useCallback((nodeId: number) => {
-    setNodes((prev) =>
-      prev.map((n) =>
-        n.id === nodeId
-          ? {
-              ...n,
-              lat: MARGAHAYU_GATE_COORDS.lat,
-              lng: MARGAHAYU_GATE_COORDS.lng,
-              routeIndex: 0,
-              trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]],
-              distanceMeters: 0,
-              speedKmh: 0,
-              zone: "SAFE",
-              rssi: -76,
-              lastPing: "Gerbang Margahayu",
-              isSimulating: false,
-            }
-          : n
-      )
-    );
-  }, []);
+  const handleResetGate = useCallback(
+    (nodeId: number) => {
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      const resetPatch = {
+        lat: MARGAHAYU_GATE_COORDS.lat,
+        lng: MARGAHAYU_GATE_COORDS.lng,
+        routeIndex: 0,
+        trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]] as [
+          number,
+          number,
+        ][],
+        distanceMeters: 0,
+        speedKmh: 0,
+        zone: "SAFE" as const,
+        rssi: -76,
+        lastPing: "Gerbang Margahayu",
+        isSimulating: false,
+      };
+      setNodes((prev) =>
+        prev.map((n) => (n.id === nodeId ? { ...n, ...resetPatch } : n))
+      );
+      if (target) {
+        void postJson("/api/telemetry/sync", {
+          nodes: [{ ...target, ...resetPatch }],
+          appendLogs: false,
+        });
+      }
+    },
+    [postJson]
+  );
 
   // Simulasi pergerakan GPS berkala menyusuri jalan dari Kantor Resort Margahayu
   const hasSimulatingNode = nodes.some((n) => n.isSimulating);
@@ -345,8 +424,25 @@ export default function DashboardClient() {
       );
     }, 850);
 
-    return () => clearInterval(timer);
-  }, [hasSimulatingNode]);
+    const syncTimer = setInterval(() => {
+      const activeSimNodes = nodesRef.current.filter((n) => n.isSimulating);
+      if (activeSimNodes.length > 0) {
+        void postJson("/api/telemetry/sync", {
+          nodes: activeSimNodes,
+          appendLogs: true,
+        });
+      }
+    }, 2500);
+
+    return () => {
+      clearInterval(timer);
+      clearInterval(syncTimer);
+      void postJson("/api/telemetry/sync", {
+        nodes: nodesRef.current,
+        appendLogs: false,
+      });
+    };
+  }, [hasSimulatingNode, postJson]);
 
   return (
     <div className="flex h-screen w-full bg-slate-100 text-slate-800 overflow-hidden font-sans">
@@ -400,11 +496,20 @@ export default function DashboardClient() {
             </div>
           )}
 
-          {activeTab === "registration" && (
+          <div className={activeTab === "registration" ? "block" : "hidden"}>
             <RegistrationManager
               nodes={nodes}
               checkedOutVisitors={checkedOutVisitors}
               onRegisterSuccess={(newNode) => {
+                const logItem: IncidentLog = {
+                  id: `log-${Date.now()}`,
+                  time: newNode.checkInTime,
+                  text: `Check-in aktif: ${newNode.visitorName} (Unit 0${newNode.id}) mulai bergerak dari Gerbang Kantor Resort Margahayu.`,
+                  type: "info",
+                  unitId: newNode.id,
+                  lat: newNode.lat,
+                  lng: newNode.lng,
+                };
                 setNodes((prev) => [...prev.filter((n) => n.id !== newNode.id), newNode]);
                 setSelectedNodeId(newNode.id);
                 setActiveTab("monitoring");
@@ -414,23 +519,16 @@ export default function DashboardClient() {
                   zoom: MARGAHAYU_GATE_COORDS.zoom,
                   timestamp: Date.now(),
                 });
-                setIncidentLogs((prev) => [
-                  {
-                    id: `log-${Date.now()}`,
-                    time: newNode.checkInTime,
-                    text: `Check-in aktif: ${newNode.visitorName} (Unit 0${newNode.id}) mulai bergerak dari Gerbang Kantor Resort Margahayu.`,
-                    type: "info",
-                    unitId: newNode.id,
-                    lat: newNode.lat,
-                    lng: newNode.lng,
-                  },
-                  ...prev,
-                ]);
+                setIncidentLogs((prev) => [logItem, ...prev]);
+                void postJson("/api/visitors/checkin", {
+                  node: newNode,
+                  log: logItem,
+                });
               }}
               onCheckOutSuccess={handleCheckOutVisitor}
               onResetDemo={handleResetDemo}
             />
-          )}
+          </div>
 
           {activeTab === "analytics" && (
             <AnalyticsReport

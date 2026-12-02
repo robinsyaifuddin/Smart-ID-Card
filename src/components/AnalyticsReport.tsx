@@ -66,24 +66,25 @@ const AnalyticsReport = memo(function AnalyticsReport({
     checkedOutVisitors.reduce((sum, v) => sum + (v.distanceMeters ?? 0), 0);
 
   const combinedSessions: VisitorHistoryRecord[] = useMemo(
-    () => [
-      ...nodes.map((n) => ({
-        id: `active-${n.id}`,
-        name: n.visitorName,
-        phone: n.phone || "0821-7788-9900",
-        rfidUid: n.rfidUid,
-        trackerId: n.id,
-        checkIn: n.checkInTime,
-        checkOut: "-",
-        status: "IN_FOREST" as const,
-        duration: n.isSimulating ? "Live GPS" : "Aktif",
-        distanceMeters: n.distanceMeters ?? 0,
-        lastZone: n.zone,
-        lastLat: n.lat,
-        lastLng: n.lng,
-      })),
-      ...checkedOutVisitors,
-    ],
+    () =>
+      [
+        ...nodes.map((n) => ({
+          id: `active-${n.id}`,
+          name: n.visitorName,
+          phone: n.phone || "0821-7788-9900",
+          rfidUid: n.rfidUid,
+          trackerId: n.id,
+          checkIn: n.checkInTime,
+          checkOut: "-",
+          status: "IN_FOREST" as const,
+          duration: n.isSimulating ? "Live GPS" : "Aktif",
+          distanceMeters: n.distanceMeters ?? 0,
+          lastZone: n.zone,
+          lastLat: n.lat,
+          lastLng: n.lng,
+        })),
+        ...checkedOutVisitors,
+      ].sort((a, b) => b.checkIn.localeCompare(a.checkIn)),
     [nodes, checkedOutVisitors]
   );
 

@@ -407,7 +407,7 @@ const MapViewer = memo(function MapViewer({
       <div ref={mapContainerRef} className="w-full h-full" />
 
       {/* Floating Basemap Switcher ala Google Maps (Pojok Kiri Atas) */}
-      <div className="absolute top-3 left-3 md:top-4 md:left-4 z-[30] flex items-center bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200/80 shadow-md gap-1 max-w-[calc(100%-24px)] overflow-x-auto">
+      <div className="absolute top-3 left-3 md:top-4 md:left-4 z-[60] flex items-center bg-white/95 backdrop-blur-md p-1 rounded-xl border border-slate-200/80 shadow-md gap-1 max-w-[calc(100%-24px)] overflow-x-auto">
         <button
           type="button"
           onClick={() => {
@@ -546,7 +546,7 @@ const MapViewer = memo(function MapViewer({
 
       {/* Street View 360 Google Maps - Full Bersih Tanpa Banner Apapun */}
       {streetViewOpen && (
-        <div className="absolute inset-0 z-[50] bg-white w-full h-full">
+        <div className="absolute inset-0 z-[40] bg-white w-full h-full">
           <iframe
             src="https://www.google.com/maps/embed?pb=!4v1740000000000!6m8!1m7!1sCAoSLEFGMVFpcE1mNEJ5Z0tLMGkzaW5qVzRIdjFFY2tZNDZkVnlrbjlZNm1hVElZ!2m2!1d-5.1216352!2d105.7414549!3f127.39!4f79.34!5f0.7820865974627469"
             width="100%"

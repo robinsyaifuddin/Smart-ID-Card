@@ -83,17 +83,6 @@ const TelemetryCard = memo(function TelemetryCard({
               <span className="text-[11px] tabular-nums font-medium text-slate-600">
                 Unit 0{node.id}
               </span>
-              {onCheckOut && (
-                <button
-                  type="button"
-                  onClick={() => onCheckOut(node.id)}
-                  title="Check-Out unit tracker ini & simpan ke riwayat"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-[10px] font-semibold text-slate-700 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-2.5 h-2.5" />
-                  Check-Out
-                </button>
-              )}
             </div>
           </div>
 
@@ -103,7 +92,6 @@ const TelemetryCard = memo(function TelemetryCard({
             </div>
             <div className="flex items-center gap-3 text-[11px] text-slate-700 pt-0.5">
               <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> {node.phone || "0821-7788-9900"}</span>
-              <span className="flex items-center gap-1.5"><Mail className="w-3 h-3 text-[#104f38]" /> ranger@waykambas.net</span>
             </div>
           </div>
         </div>

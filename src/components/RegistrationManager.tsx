@@ -1,4 +1,4 @@
-import React, { useState, useMemo, memo } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback, memo } from "react";
 import {
   UserPlus,
   CreditCard,
@@ -16,7 +16,8 @@ import {
   Filter,
   Check,
   Sparkles,
-  Navigation
+  Navigation,
+  Usb
 } from "lucide-react";
 import type { TrackerNode, VisitorHistoryRecord } from "@/lib/types";
 import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
@@ -44,12 +45,21 @@ const RegistrationManager = memo(function RegistrationManager({
   // Form Check-In State
   const [formName, setFormName] = useState("");
   const [formPhone, setFormPhone] = useState("");
-  const [formRfid, setFormRfid] = useState("3F:5B:82:D1");
+  const [formRfid, setFormRfid] = useState("");
   const [autoStartGpsSim, setAutoStartGpsSim] = useState(true);
 
   // Quick Check-Out Tap State
   const [checkoutScanUid, setCheckoutScanUid] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [pendingCheckoutVisitor, setPendingCheckoutVisitor] = useState<VisitorHistoryRecord | null>(null);
+
+  // Web Serial State (ESP32 + RDM6300 + Buzzer via USB)
+  const [serialConnected, setSerialConnected] = useState(false);
+  const [serialStatus, setSerialStatus] = useState("RDM6300 Belum Terhubung");
+  const portRef = useRef<any>(null);
+  const readerRef = useRef<ReadableStreamDefaultReader<string> | null>(null);
+  const writerRef = useRef<WritableStreamDefaultWriter<string> | null>(null);
+  const keepReadingRef = useRef(false);
 
   // Sinkronkan pengunjung aktif langsung dari nodes agar konsisten antar tab
   const activeVisitors: VisitorHistoryRecord[] = useMemo(
@@ -94,10 +104,7 @@ const RegistrationManager = memo(function RegistrationManager({
         sortValue: (v) => v.name,
         exportValue: (v) => v.name,
         render: (v) => (
-          <div>
-            <div className="font-semibold text-slate-900">{v.name}</div>
-            <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">{v.phone}</div>
-          </div>
+          <span className="font-semibold text-slate-900 whitespace-nowrap">{v.name}</span>
         ),
       },
       {
@@ -105,7 +112,7 @@ const RegistrationManager = memo(function RegistrationManager({
         header: "No. HP",
         sortValue: (v) => v.phone,
         exportValue: (v) => v.phone,
-        render: (v) => <span className="tabular-nums text-[11px] text-slate-600">{v.phone}</span>,
+        render: (v) => <span className="tabular-nums text-[11px] text-slate-600 whitespace-nowrap">{v.phone}</span>,
       },
       {
         id: "rfid",
@@ -211,7 +218,7 @@ const RegistrationManager = memo(function RegistrationManager({
         id: tId,
         label: `ID-0${tId} (${formName})`,
         visitorName: formName,
-        phone: formPhone || "0812-0000-0000",
+        phone: formPhone.trim() || "-",
         rfidUid: formRfid,
         hardwareMac: `00:1A:2B:3C:4D:${tId > 9 ? tId : `0${tId}`}`,
         checkInTime: checkInTimeStr,
@@ -241,10 +248,7 @@ const RegistrationManager = memo(function RegistrationManager({
     );
     setFormName("");
     setFormPhone("");
-    const hex = ["A", "B", "C", "D", "E", "F", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    const r1 = hex[Math.floor(Math.random() * hex.length)] + hex[Math.floor(Math.random() * hex.length)];
-    const r2 = hex[Math.floor(Math.random() * hex.length)] + hex[Math.floor(Math.random() * hex.length)];
-    setFormRfid(`${r1}:${r2}:3C:89`);
+    setFormRfid("");
     const nextAvail = availableTrackers.find((id) => id !== tId);
     if (nextAvail) setFormTracker(String(nextAvail));
     setTimeout(() => setSuccessMsg(""), 6000);
@@ -276,12 +280,154 @@ const RegistrationManager = memo(function RegistrationManager({
     );
 
     if (matched) {
-      handleExecuteCheckOut(matched.id, matched.name, matched.trackerId);
+      setPendingCheckoutVisitor(matched);
+      setCheckoutScanUid("");
     } else {
       setSuccessMsg(`Data dengan UID/Tracker "${checkoutScanUid}" tidak ditemukan di daftar aktif.`);
       setTimeout(() => setSuccessMsg(""), 5000);
     }
   };
+
+  const sendBuzzerCommand = useCallback(async (cmd: "BEEP:CHECKIN" | "BEEP:CHECKOUT" | "BEEP:ERROR") => {
+    try {
+      if (writerRef.current) {
+        await writerRef.current.write(`${cmd}\n`);
+      }
+    } catch (err) {
+      console.error("[WebSerial] Gagal kirim perintah buzzer:", err);
+    }
+  }, []);
+
+  const handleIncomingRfidUid = useCallback(
+    (rawUid: string) => {
+      const uid = rawUid.trim().toUpperCase();
+      if (!uid) return;
+
+      const matched = activeVisitors.find(
+        (v) => v.rfidUid.trim().toUpperCase() === uid
+      );
+
+      if (matched) {
+        // Kartu sedang aktif -> Tampilkan pop-up konfirmasi Check-Out terlebih dahulu
+        setPendingCheckoutVisitor(matched);
+        void sendBuzzerCommand("BEEP:CHECKIN");
+      } else {
+        // Kartu baru -> Isi form Check-In & bunyikan 1x beep
+        setGateMode("checkin");
+        setFormRfid(uid);
+        setSuccessMsg(`Kartu RFID ${uid} terbaca. Silakan lengkapi nama & no. HP untuk Check-In.`);
+        setTimeout(() => setSuccessMsg(""), 5000);
+        void sendBuzzerCommand("BEEP:CHECKIN");
+      }
+    },
+    [activeVisitors, sendBuzzerCommand]
+  );
+
+  const handleIncomingRfidRef = useRef(handleIncomingRfidUid);
+  useEffect(() => {
+    handleIncomingRfidRef.current = handleIncomingRfidUid;
+  }, [handleIncomingRfidUid]);
+
+  const disconnectSerialReader = useCallback(async () => {
+    keepReadingRef.current = false;
+    try {
+      if (readerRef.current) {
+        await readerRef.current.cancel();
+        readerRef.current = null;
+      }
+    } catch {
+      // ignore cancel error
+    }
+    try {
+      if (writerRef.current) {
+        await writerRef.current.close();
+        writerRef.current = null;
+      }
+    } catch {
+      // ignore close error
+    }
+    try {
+      if (portRef.current) {
+        await portRef.current.close();
+        portRef.current = null;
+      }
+    } catch {
+      // ignore port close error
+    }
+    setSerialConnected(false);
+    setSerialStatus("RDM6300 Terputus");
+  }, []);
+
+  const connectSerialReader = useCallback(async () => {
+    const nav = navigator as Navigator & { serial?: any };
+    if (!nav.serial) {
+      setSuccessMsg("Browser ini tidak mendukung Web Serial. Gunakan Google Chrome atau Microsoft Edge.");
+      setTimeout(() => setSuccessMsg(""), 6000);
+      return;
+    }
+
+    try {
+      const port = await nav.serial.requestPort();
+      if (!port.readable && !port.writable) {
+        await port.open({ baudRate: 115200 });
+      }
+      portRef.current = port;
+      keepReadingRef.current = true;
+
+      // Setup writer untuk kirim perintah BEEP ke ESP32
+      if (port.writable) {
+        const textEncoder = new TextEncoderStream();
+        textEncoder.readable.pipeTo(port.writable).catch(() => {});
+        writerRef.current = textEncoder.writable.getWriter();
+      }
+
+      setSerialConnected(true);
+      setSerialStatus("RDM6300 Terhubung (USB)");
+      setSuccessMsg("Reader RFID RDM6300 berhasil terhubung via USB Serial.");
+      setTimeout(() => setSuccessMsg(""), 4000);
+
+      // Setup reader untuk baca UID:... dari ESP32
+      if (port.readable) {
+        const textDecoder = new TextDecoderStream();
+        port.readable.pipeTo(textDecoder.writable).catch(() => {});
+        const reader = textDecoder.readable.getReader();
+        readerRef.current = reader;
+
+        let buffer = "";
+        while (keepReadingRef.current) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+
+          buffer += value;
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (trimmed.startsWith("UID:")) {
+              const uid = trimmed.slice(4).trim();
+              if (uid) {
+                handleIncomingRfidRef.current(uid);
+              }
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err?.name !== "NotFoundError") {
+        setSuccessMsg(`Gagal menghubungkan port USB: ${err?.message || "Pastikan Serial Monitor Arduino IDE sudah ditutup."}`);
+        setTimeout(() => setSuccessMsg(""), 6000);
+      }
+      await disconnectSerialReader();
+    }
+  }, [disconnectSerialReader]);
+
+  useEffect(() => {
+    return () => {
+      void disconnectSerialReader();
+    };
+  }, [disconnectSerialReader]);
 
   return (
     <div className="space-y-6">
@@ -391,7 +537,7 @@ const RegistrationManager = memo(function RegistrationManager({
               }`}
             >
               <UserPlus className="w-3.5 h-3.5 text-slate-700" />
-              Check-In (Masuk)
+              Masuk
             </button>
             <button
               type="button"
@@ -403,7 +549,7 @@ const RegistrationManager = memo(function RegistrationManager({
               }`}
             >
               <LogOut className="w-3.5 h-3.5 text-slate-700" />
-              Tap Check-Out (Keluar)
+              Keluar
             </button>
           </div>
 
@@ -413,7 +559,7 @@ const RegistrationManager = memo(function RegistrationManager({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 font-medium mb-1.5">
-                    Nama Lengkap Pemegang Card <span className="text-rose-500">*</span>
+                    Nama Lengkap <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -426,11 +572,10 @@ const RegistrationManager = memo(function RegistrationManager({
                 </div>
                 <div>
                   <label className="block text-slate-600 font-medium mb-1.5">
-                    No. WhatsApp / Telepon <span className="text-rose-500">*</span>
+                    No WA/Telp <span className="text-slate-400 font-normal">(Opsional)</span>
                   </label>
                   <input
                     type="text"
-                    required
                     value={formPhone}
                     onChange={(e) => setFormPhone(e.target.value)}
                     placeholder="cth. 0812-3456-7890"
@@ -440,15 +585,26 @@ const RegistrationManager = memo(function RegistrationManager({
               </div>
 
               {/* RFID Scanner Section */}
-              <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between text-slate-700">
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-slate-700">
                   <span className="font-semibold flex items-center gap-1.5 text-xs text-slate-900">
                     <CreditCard className="w-3.5 h-3.5 text-slate-600" />
-                    Pindai Kartu RFID Tiket
+                    Pindai Kartu
                   </span>
-                  <span className="text-[11px] text-slate-500 font-medium">
-                    RC522 Terhubung
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] font-medium flex items-center gap-1.5 ${
+                        serialConnected ? "text-emerald-700" : "text-slate-500"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          serialConnected ? "bg-emerald-500 animate-pulse" : "bg-slate-300"
+                        }`}
+                      />
+                      {serialStatus}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -459,10 +615,15 @@ const RegistrationManager = memo(function RegistrationManager({
                   />
                   <button
                     type="button"
-                    onClick={() => setFormRfid("5C:8D:19:A4")}
-                    className="btn-secondary text-[11px] py-1.5 px-2.5 shrink-0"
+                    onClick={serialConnected ? disconnectSerialReader : connectSerialReader}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
+                      serialConnected
+                        ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    }`}
                   >
-                    Simulasi Tap
+                    <Usb className="w-3.5 h-3.5" />
+                    {serialConnected ? "Putuskan" : "Hubungkan USB"}
                   </button>
                 </div>
               </div>
@@ -471,7 +632,7 @@ const RegistrationManager = memo(function RegistrationManager({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-slate-600 font-medium text-xs">
-                    Alokasi Unit Smart Tracker LoRa
+                    Alokasi Unit
                   </label>
                   <span className="text-[11px] text-slate-500 tabular-nums">
                     {availableTrackers.length} Unit Siap Pakai
@@ -494,25 +655,6 @@ const RegistrationManager = memo(function RegistrationManager({
                   )}
                 </select>
               </div>
-
-              {/* Opsi Demo Gerbang Awal Margahayu & Simulasi Pergerakan GPS */}
-              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200/70 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autoStartGpsSim}
-                  onChange={(e) => setAutoStartGpsSim(e.target.checked)}
-                  className="mt-0.5 rounded text-[#104f38] focus:ring-0 cursor-pointer"
-                />
-                <div className="text-[11px] leading-snug">
-                  <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-                    <Navigation className="w-3 h-3 text-[#104f38]" />
-                    Buka Peta Gerbang Kantor Resort Margahayu &amp; Simulasi GPS
-                  </div>
-                  <div className="text-slate-500 mt-0.5">
-                    Titik awal di -5.125790, 105.718452 lalu bergerak menyusuri jalur GPS.
-                  </div>
-                </div>
-              </label>
 
               <button
                 type="submit"
@@ -614,6 +756,77 @@ const RegistrationManager = memo(function RegistrationManager({
           />
         </div>
       </div>
+
+      {/* Pop-up Konfirmasi Check-Out saat Kartu Aktif Di-Tap */}
+      {pendingCheckoutVisitor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                  <LogOut className="w-4 h-4 text-amber-700" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Konfirmasi Check-Out Pengunjung
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Kartu RFID aktif terdeteksi di gerbang keluar.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Nama Wisatawan</span>
+                <span className="font-semibold text-slate-900">{pendingCheckoutVisitor.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">No. WhatsApp / HP</span>
+                <span className="tabular-nums text-slate-700">{pendingCheckoutVisitor.phone}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">RFID UID</span>
+                <span className="font-mono text-slate-800">{pendingCheckoutVisitor.rfidUid}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Unit Tracker</span>
+                <span className="font-semibold text-emerald-700">
+                  {pendingCheckoutVisitor.trackerId ? `Unit 0${pendingCheckoutVisitor.trackerId}` : "-"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Jam Masuk</span>
+                <span className="tabular-nums text-slate-700">{pendingCheckoutVisitor.checkIn}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingCheckoutVisitor(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingCheckoutVisitor;
+                  setPendingCheckoutVisitor(null);
+                  handleExecuteCheckOut(target.id, target.name, target.trackerId);
+                  void sendBuzzerCommand("BEEP:CHECKOUT");
+                }}
+                className="px-4 py-2 rounded-lg bg-[#104f38] hover:bg-[#0d402d] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Proses Check-Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });
