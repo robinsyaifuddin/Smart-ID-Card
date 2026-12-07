@@ -18,7 +18,7 @@ import {
   Check,
   Sparkles,
   Navigation,
-  Usb
+  X
 } from "lucide-react";
 import type { TrackerNode, VisitorHistoryRecord } from "@/lib/types";
 import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
@@ -30,6 +30,11 @@ interface RegistrationManagerProps {
   onRegisterSuccess?: (newNode: TrackerNode) => void;
   onCheckOutSuccess?: (trackerId: number) => void;
   onResetDemo?: () => void;
+  isModalOpen?: boolean;
+  onOpenModal?: () => void;
+  onCloseModal?: () => void;
+  onSerialStateChange?: (connected: boolean, status: string) => void;
+  serialActionsRef?: React.MutableRefObject<{ connect: () => void; disconnect: () => void } | null>;
 }
 
 const RegistrationManager = memo(function RegistrationManager({
@@ -38,6 +43,11 @@ const RegistrationManager = memo(function RegistrationManager({
   onRegisterSuccess,
   onCheckOutSuccess,
   onResetDemo,
+  isModalOpen = false,
+  onOpenModal,
+  onCloseModal,
+  onSerialStateChange,
+  serialActionsRef,
 }: RegistrationManagerProps) {
 
   // Mode Gate Form: "checkin" or "checkout"
@@ -52,14 +62,26 @@ const RegistrationManager = memo(function RegistrationManager({
   // Quick Check-Out Tap State
   const [checkoutScanUid, setCheckoutScanUid] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+
+  useEffect(() => {
+    if (!successMsg) return;
+    const timer = setTimeout(() => setSuccessMsg(""), 2000);
+    return () => clearTimeout(timer);
+  }, [successMsg]);
   const [pendingCheckoutVisitor, setPendingCheckoutVisitor] = useState<VisitorHistoryRecord | null>(null);
 
   // Web Serial State (ESP32 + RDM6300 + Buzzer via USB)
   const [serialConnected, setSerialConnected] = useState(false);
   const [serialStatus, setSerialStatus] = useState("RDM6300 Belum Terhubung");
+
+  useEffect(() => {
+    onSerialStateChange?.(serialConnected, serialStatus);
+  }, [serialConnected, serialStatus, onSerialStateChange]);
   const portRef = useRef<any>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<string> | null>(null);
   const writerRef = useRef<WritableStreamDefaultWriter<string> | null>(null);
+  const readableClosedRef = useRef<Promise<void> | null>(null);
+  const writableClosedRef = useRef<Promise<void> | null>(null);
   const keepReadingRef = useRef(false);
 
   // Sinkronkan pengunjung aktif langsung dari nodes agar konsisten antar tab
@@ -271,14 +293,19 @@ const RegistrationManager = memo(function RegistrationManager({
     }
   };
 
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   const sendBuzzerCommand = useCallback(async (cmd: "BEEP:CHECKIN" | "BEEP:CHECKOUT" | "BEEP:ERROR" | "BEEP:SOS_ON" | "BEEP:SOS_OFF") => {
-    try {
-      if (writerRef.current) {
-        await writerRef.current.write(`${cmd}\n`);
-      }
-    } catch (err) {
-      console.error("[WebSerial] Gagal kirim perintah buzzer:", err);
-    }
+    writeQueueRef.current = writeQueueRef.current
+      .then(async () => {
+        if (writerRef.current) {
+          await writerRef.current.write(`${cmd}\n`);
+        }
+      })
+      .catch((err) => {
+        console.error("[WebSerial] Gagal kirim perintah buzzer:", err);
+      });
+    return writeQueueRef.current;
   }, []);
 
   useEffect(() => {
@@ -306,15 +333,16 @@ const RegistrationManager = memo(function RegistrationManager({
         setPendingCheckoutVisitor(matched);
         void sendBuzzerCommand("BEEP:CHECKIN");
       } else {
-        // Kartu baru -> Isi form Check-In & bunyikan 1x beep
+        // Kartu baru -> Isi form Check-In, buka modal registrasi & bunyikan 1x beep
         setGateMode("checkin");
         setFormRfid(uid);
-        setSuccessMsg(`Kartu RFID ${uid} terbaca. Silakan lengkapi nama & no. HP untuk Check-In.`);
+        onOpenModal?.();
+        setSuccessMsg(`Kartu RFID ${uid} terdeteksi — lengkapi nama & nomor HP untuk melanjutkan Check-In.`);
         setTimeout(() => setSuccessMsg(""), 5000);
         void sendBuzzerCommand("BEEP:CHECKIN");
       }
     },
-    [activeVisitors, sendBuzzerCommand]
+    [activeVisitors, sendBuzzerCommand, onOpenModal]
   );
 
   const handleIncomingRfidRef = useRef(handleIncomingRfidUid);
@@ -323,12 +351,17 @@ const RegistrationManager = memo(function RegistrationManager({
   }, [handleIncomingRfidUid]);
 
   const disconnectSerialReader = useCallback(async () => {
+    await sendBuzzerCommand("BEEP:CHECKOUT");
     keepReadingRef.current = false;
     setFormRfid("");
     try {
       if (readerRef.current) {
         await readerRef.current.cancel();
         readerRef.current = null;
+      }
+      if (readableClosedRef.current) {
+        await readableClosedRef.current.catch(() => {});
+        readableClosedRef.current = null;
       }
     } catch {
       // ignore cancel error
@@ -337,6 +370,10 @@ const RegistrationManager = memo(function RegistrationManager({
       if (writerRef.current) {
         await writerRef.current.close();
         writerRef.current = null;
+      }
+      if (writableClosedRef.current) {
+        await writableClosedRef.current.catch(() => {});
+        writableClosedRef.current = null;
       }
     } catch {
       // ignore close error
@@ -363,28 +400,35 @@ const RegistrationManager = memo(function RegistrationManager({
 
     try {
       const port = await nav.serial.requestPort();
-      if (!port.readable && !port.writable) {
-        await port.open({ baudRate: 115200 });
+      try {
+        if (!port.readable && !port.writable) {
+          await port.open({ baudRate: 115200 });
+        }
+      } catch (openErr: any) {
+        if (openErr?.name !== "InvalidStateError") {
+          throw openErr;
+        }
       }
       portRef.current = port;
       keepReadingRef.current = true;
 
       // Setup writer untuk kirim perintah BEEP ke ESP32
-      if (port.writable) {
+      if (port.writable && !port.writable.locked) {
         const textEncoder = new TextEncoderStream();
-        textEncoder.readable.pipeTo(port.writable).catch(() => {});
+        writableClosedRef.current = textEncoder.readable.pipeTo(port.writable).catch(() => {});
         writerRef.current = textEncoder.writable.getWriter();
       }
 
       setSerialConnected(true);
       setSerialStatus("RDM6300 Terhubung (USB)");
+      void sendBuzzerCommand("BEEP:CHECKIN");
       setSuccessMsg("Reader RFID RDM6300 berhasil terhubung via USB Serial.");
       setTimeout(() => setSuccessMsg(""), 4000);
 
       // Setup reader untuk baca UID:... dari ESP32
       if (port.readable) {
         const textDecoder = new TextDecoderStream();
-        port.readable.pipeTo(textDecoder.writable).catch(() => {});
+        readableClosedRef.current = port.readable.pipeTo(textDecoder.writable).catch(() => {});
         const reader = textDecoder.readable.getReader();
         readerRef.current = reader;
 
@@ -405,6 +449,38 @@ const RegistrationManager = memo(function RegistrationManager({
               if (uid) {
                 handleIncomingRfidRef.current(uid);
               }
+            } else if (trimmed.startsWith("GPS:")) {
+              try {
+                const pkt = JSON.parse(trimmed.slice(4).trim()) as {
+                  trackerId?: number;
+                  lat?: number;
+                  lng?: number;
+                  sos?: number;
+                  seq?: number;
+                };
+                const matchedNode = activeVisitors.find((n) => n.id === pkt.trackerId);
+                if (matchedNode) {
+                  const updatedNode = {
+                    ...matchedNode,
+                    lat: Number(pkt.lat) || matchedNode.lat,
+                    lng: Number(pkt.lng) || matchedNode.lng,
+                    sos: pkt.sos === 1 ? true : matchedNode.sos,
+                    sequenceNumber: Number(pkt.seq) || matchedNode.sequenceNumber + 1,
+                    lastPing: new Date().toLocaleTimeString("id-ID", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    }),
+                  };
+                  void fetch("/api/telemetry/sync", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ nodes: [updatedNode], appendLogs: true }),
+                  });
+                }
+              } catch {
+                // abaikan baris GPS yang terpotong
+              }
             }
           }
         }
@@ -419,10 +495,13 @@ const RegistrationManager = memo(function RegistrationManager({
   }, [disconnectSerialReader]);
 
   useEffect(() => {
-    return () => {
-      void disconnectSerialReader();
-    };
-  }, [disconnectSerialReader]);
+    if (serialActionsRef) {
+      serialActionsRef.current = {
+        connect: connectSerialReader,
+        disconnect: disconnectSerialReader,
+      };
+    }
+  }, [serialActionsRef, connectSerialReader, disconnectSerialReader]);
 
   return (
     <div className="space-y-6">
@@ -430,17 +509,13 @@ const RegistrationManager = memo(function RegistrationManager({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-slate-900 tracking-tight">
-            Gerbang Operasional &amp; Kontrol RFID (Check-In &amp; Check-Out)
+            Gerbang Operasional &amp; Kontrol
           </h2>
           <p className="text-xs text-slate-500 font-normal mt-0.5">
             Posko registrasi masuk, penautan unit Smart Tracker LoRa, dan validasi pengembalian unit saat keluar gerbang.
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            LocalStorage &amp; RFID Siaga
-          </span>
           {onResetDemo && (
             <button
               type="button"
@@ -458,77 +533,35 @@ const RegistrationManager = memo(function RegistrationManager({
         </div>
       </div>
 
-      {/* TOP ROW: 3 Operational Focus KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        {/* Wisatawan Aktif di Kawasan */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-1">
-          <div className="flex items-center justify-between text-xs text-slate-600">
-            <span className="font-semibold text-slate-800">Sedang di Dalam Kawasan</span>
-            <Users className="w-4 h-4 text-emerald-700" />
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {activeVisitors.length < 10 ? `0${activeVisitors.length}` : activeVisitors.length}
-            <span className="text-xs font-normal text-slate-500 ml-1.5">Orang</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 border-t border-slate-100">
-            <span>Batas Maksimum Kuota</span>
-            <span className="text-slate-700 font-medium tabular-nums">150 Pax</span>
-          </div>
-        </div>
-
-        {/* Wisatawan Sudah Check-Out Hari Ini */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-1">
-          <div className="flex items-center justify-between text-xs text-slate-600">
-            <span className="font-semibold text-slate-800">Telah Keluar / Selesai</span>
-            <CheckCircle className="w-4 h-4 text-emerald-700" />
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {checkedOutVisitors.length < 10 ? `0${checkedOutVisitors.length}` : checkedOutVisitors.length}
-            <span className="text-xs font-normal text-slate-500 ml-1.5">Wisatawan</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 border-t border-slate-100">
-            <span>Check-Out Shift Hari Ini</span>
-            <span className="text-emerald-700 font-semibold">Lengkap 100%</span>
-          </div>
-        </div>
-
-        {/* Unit Tracker Standby */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-1">
-          <div className="flex items-center justify-between text-xs text-slate-600">
-            <span className="font-semibold text-slate-800">Sisa Unit Tracker Siap Pakai</span>
-            <RotateCcw className="w-4 h-4 text-[#104f38]" />
-          </div>
-          <div className="text-2xl font-bold text-slate-900 tracking-tight">
-            {String(availableTrackers.length).padStart(2, "0")}
-            <span className="text-xs font-normal text-slate-500 ml-1.5">Unit Tersedia</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 border-t border-slate-100">
-            <span>Status Baterai Rata-rata</span>
-            <span className="text-emerald-700 font-semibold tabular-nums">94% Siap</span>
-          </div>
-        </div>
-      </div>
-
       {successMsg &&
         typeof document !== "undefined" &&
         createPortal(
           <div
             role="status"
             aria-live="polite"
-            className="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-2rem)] max-w-lg px-4 py-3 rounded-2xl bg-white/95 backdrop-blur-md border border-emerald-200/90 shadow-lg shadow-slate-900/10 text-xs text-slate-800 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-3 duration-200"
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-2rem)] max-w-md rounded-xl bg-white border border-slate-200 shadow-xl p-4 text-slate-800 animate-in fade-in slide-in-from-top-3 duration-150"
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="font-medium leading-snug">{successMsg}</span>
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-xs font-semibold text-slate-900">
+                  Informasi Gerbang
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">
+                  {successMsg}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSuccessMsg("")}
+                aria-label="Tutup notifikasi"
+                className="text-slate-400 hover:text-slate-700 transition-colors shrink-0 p-1 rounded hover:bg-slate-100"
+              >
+                ✕
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setSuccessMsg("")}
-              aria-label="Tutup notifikasi"
-              className="text-slate-400 hover:text-slate-600 transition-colors shrink-0 p-0.5 rounded-md hover:bg-slate-100"
-            >
-              ✕
-            </button>
           </div>,
           document.body
         )}
@@ -574,20 +607,6 @@ const RegistrationManager = memo(function RegistrationManager({
                     <CreditCard className="w-3.5 h-3.5 text-slate-600" />
                     Pindai Kartu
                   </span>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-[11px] font-medium flex items-center gap-1.5 ${
-                        serialConnected ? "text-emerald-700" : "text-slate-500"
-                      }`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          serialConnected ? "bg-emerald-500 animate-pulse" : "bg-slate-300"
-                        }`}
-                      />
-                      {serialStatus}
-                    </span>
-                  </div>
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -599,18 +618,6 @@ const RegistrationManager = memo(function RegistrationManager({
                     title="Otomatis terisi saat kartu RFID dipindai"
                     className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-100 tabular-nums text-xs text-slate-700 font-medium cursor-not-allowed select-none focus:outline-none"
                   />
-                  <button
-                    type="button"
-                    onClick={serialConnected ? disconnectSerialReader : connectSerialReader}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
-                      serialConnected
-                        ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                    }`}
-                  >
-                    <Usb className="w-3.5 h-3.5" />
-                    {serialConnected ? "Putuskan" : "Hubungkan USB"}
-                  </button>
                 </div>
               </div>
 
@@ -651,6 +658,128 @@ const RegistrationManager = memo(function RegistrationManager({
                 Konfirmasi Masuk
               </button>
             </form>
+
+          {/* MODAL REGISTRASI TAMU BARU */}
+          {isModalOpen &&
+            typeof document !== "undefined" &&
+            createPortal(
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+                onClick={() => onCloseModal?.()}
+              >
+                <div
+                  className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-xl p-5 space-y-4 animate-in fade-in zoom-in-95 duration-150"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <UserPlus className="w-5 h-5 text-emerald-700 shrink-0" />
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Registrasi Tamu Baru
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onCloseModal?.()}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                      aria-label="Tutup modal"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      handleRegisterCheckIn(e);
+                      onCloseModal?.();
+                    }}
+                    className="space-y-3.5 text-xs"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                      <div>
+                        <label className="font-semibold flex items-center gap-1.5 text-xs text-slate-900 mb-1.5">
+                          <CreditCard className="w-3.5 h-3.5 text-slate-600" />
+                          Pindai Kartu
+                        </label>
+                        <input
+                          type="text"
+                          readOnly
+                          required
+                          value={formRfid}
+                          placeholder="Menunggu scan kartu RFID..."
+                          title="Otomatis terisi saat kartu RFID dipindai"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 tabular-nums text-xs text-slate-700 font-medium cursor-not-allowed select-none focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-slate-600 font-medium text-xs">
+                            Alokasi Unit
+                          </label>
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            {availableTrackers.length} Unit Siap Pakai
+                          </span>
+                        </div>
+                        <select
+                          value={effectiveTracker}
+                          onChange={(e) => setFormTracker(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 text-xs transition-colors"
+                        >
+                          {availableTrackers.length === 0 ? (
+                            <option value="">Semua unit sedang dipakai</option>
+                          ) : (
+                            availableTrackers.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                Unit 0{t.id} (Baterai {t.battery}% • Siap Pakai)
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-slate-600 font-medium mb-1.5">
+                          Nama Lengkap <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formName}
+                          onChange={(e) => setFormName(e.target.value)}
+                          placeholder="cth. Hendra Gunawan"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 text-xs transition-colors"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-600 font-medium mb-1.5">
+                          No WA/Telp <span className="text-slate-400 font-normal">(Opsional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={formPhone}
+                          onChange={(e) => setFormPhone(e.target.value)}
+                          placeholder="cth. 0812-3456-7890"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 bg-slate-50/50 text-slate-800 tabular-nums text-xs transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={availableTrackers.length === 0 || !formRfid.trim() || !/\d/.test(formRfid)}
+                      className="btn-primary w-full py-2.5 text-xs shadow-xs justify-center font-medium mt-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      Konfirmasi Masuk
+                    </button>
+                  </form>
+                </div>
+              </div>,
+              document.body
+            )}
 
           {/* MODE 2: TAP EXPRESS CHECK-OUT */}
           {gateMode === "checkout" && (
@@ -714,8 +843,38 @@ const RegistrationManager = memo(function RegistrationManager({
           )}
         </div>
 
-        {/* PANEL KANAN (7 Kolom): Tabel Pengunjung Aktif di Dalam Kawasan */}
-        <div className="lg:col-span-7">
+        {/* PANEL KANAN (7 Kolom): Ringkasan Mini + Tabel Pengunjung Aktif (Fixed Scroll) */}
+        <div className="lg:col-span-7 space-y-3.5">
+          {/* Ringkasan KPI Mini Sejajar Kesamping */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="bg-white border border-slate-200/90 rounded-xl px-3 py-2.5 shadow-sm flex flex-col items-center justify-center text-center">
+              <div className="w-9 h-9 rounded-full border-2 border-emerald-500 flex items-center justify-center text-xs font-bold text-slate-900 tabular-nums">
+                {String(activeVisitors.length).padStart(2, "0")}
+              </div>
+              <span className="mt-1.5 text-[11px] font-semibold text-slate-700 leading-tight">
+                Di Dalam Kawasan
+              </span>
+            </div>
+
+            <div className="bg-white border border-slate-200/90 rounded-xl px-3 py-2.5 shadow-sm flex flex-col items-center justify-center text-center">
+              <div className="w-9 h-9 rounded-full border-2 border-blue-500 flex items-center justify-center text-xs font-bold text-slate-900 tabular-nums">
+                {String(checkedOutVisitors.length).padStart(2, "0")}
+              </div>
+              <span className="mt-1.5 text-[11px] font-semibold text-slate-700 leading-tight">
+                Telah Keluar
+              </span>
+            </div>
+
+            <div className="bg-white border border-slate-200/90 rounded-xl px-3 py-2.5 shadow-sm flex flex-col items-center justify-center text-center">
+              <div className="w-9 h-9 rounded-full border-2 border-slate-400 flex items-center justify-center text-xs font-bold text-slate-900 tabular-nums">
+                {String(availableTrackers.length).padStart(2, "0")}
+              </div>
+              <span className="mt-1.5 text-[11px] font-semibold text-slate-700 leading-tight">
+                Unit Tersedia
+              </span>
+            </div>
+          </div>
+
           <ExcelDataTable
             title={
               <span className="flex items-center gap-2">
@@ -736,7 +895,8 @@ const RegistrationManager = memo(function RegistrationManager({
             filters={activeTableFilters}
             exportFilename="wisatawan-aktif-tnwk.xlsx"
             exportSheetName="Wisatawan Aktif"
-            defaultPageSize={5}
+            defaultPageSize={50}
+            maxBodyHeightClass="h-[340px] overflow-y-auto"
             emptyMessage="Tidak ada pengunjung aktif yang cocok dengan pencarian."
           />
         </div>

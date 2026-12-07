@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, memo } from "react";
 import L from "leaflet";
-import { Play, Pause, RotateCcw, Crosshair } from "lucide-react";
+import { Play, Pause, RotateCcw, Crosshair, Volume2 } from "lucide-react";
 import type { TrackerNode } from "@/lib/types";
 import { MARGAHAYU_GATE_COORDS, SMOOTH_MARGAHAYU_ROUTE } from "@/lib/margahayuRoute";
 
@@ -11,6 +11,8 @@ interface MapViewerProps {
   selectedNodeId: number | null;
   onSelectNode: (id: number) => void;
   onToggleSimulate?: (id: number) => void;
+  onTriggerSOS?: (id: number) => void;
+  onToggleZone?: (id: number) => void;
   onResetGate?: (id: number) => void;
   targetLocation?: { lat: number; lng: number; zoom: number; timestamp?: number } | null;
   visibleLayers?: {
@@ -27,6 +29,8 @@ const MapViewer = memo(function MapViewer({
   selectedNodeId,
   onSelectNode,
   onToggleSimulate,
+  onTriggerSOS,
+  onToggleZone,
   onResetGate,
   targetLocation,
   visibleLayers = { pemanfaatan: true, danau: true, jalan: true, hutan: true, fasilitas: true },
@@ -39,7 +43,11 @@ const MapViewer = memo(function MapViewer({
   const [mapMode, setMapMode] = React.useState<"google-hybrid" | "google-sat" | "topo">("google-hybrid");
   const [streetViewOpen, setStreetViewOpen] = React.useState<boolean>(false);
   const [followSelected, setFollowSelected] = React.useState<boolean>(true);
+  const [trackingMyLocation, setTrackingMyLocation] = React.useState<boolean>(false);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const myLocationMarkerRef = useRef<L.CircleMarker | null>(null);
+  const myAccuracyCircleRef = useRef<L.Circle | null>(null);
+  const geoWatchIdRef = useRef<number | null>(null);
   const geojsonLayersRef = useRef<{ [key: string]: L.Layer[] }>({
     pemanfaatan: [],
     danau: [],
@@ -79,6 +87,56 @@ const MapViewer = memo(function MapViewer({
     });
     mapInstanceRef.current = map;
 
+    // Otomatis fokus ke lokasi perangkat saat ini (real-time & presisi tinggi)
+    if ("geolocation" in navigator) {
+      let firstFix = true;
+      geoWatchIdRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          const accText = `Lokasi Saya (±${Math.round(accuracy)} m)`;
+
+          if (!myAccuracyCircleRef.current) {
+            myAccuracyCircleRef.current = L.circle([latitude, longitude], {
+              radius: accuracy,
+              color: "#3b82f6",
+              weight: 1,
+              fillColor: "#3b82f6",
+              fillOpacity: 0.12,
+            }).addTo(map);
+          } else {
+            myAccuracyCircleRef.current.setLatLng([latitude, longitude]);
+            myAccuracyCircleRef.current.setRadius(accuracy);
+          }
+
+          if (!myLocationMarkerRef.current) {
+            myLocationMarkerRef.current = L.circleMarker([latitude, longitude], {
+              radius: 8,
+              color: "#ffffff",
+              weight: 2.5,
+              fillColor: "#2563eb",
+              fillOpacity: 1,
+            })
+              .bindTooltip(accText, { direction: "top" })
+              .addTo(map);
+          } else {
+            myLocationMarkerRef.current.setLatLng([latitude, longitude]);
+            myLocationMarkerRef.current.setTooltipContent(accText);
+          }
+
+          if (firstFix) {
+            firstFix = false;
+            map.setView([latitude, longitude], 19, { animate: true });
+          } else {
+            map.panTo([latitude, longitude], { animate: true, duration: 0.4 });
+          }
+        },
+        (err) => {
+          console.warn("[Geolocation] Tidak dapat membaca lokasi perangkat:", err.message);
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+    }
+
     // 1. Basemap Google Maps Hybrid Asli (Satelit Ultra Tajam + Label Jalan Resmi Google)
     const googleHybridLayer = L.tileLayer(
       "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
@@ -96,7 +154,9 @@ const MapViewer = memo(function MapViewer({
 
     // Invalidate size observer to ensure leaflet smoothly resizes to container
     const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize();
+      if (mapRef.current && (map as unknown as { _mapPane?: HTMLElement })._mapPane) {
+        map.invalidateSize();
+      }
     });
     if (mapContainerRef.current) {
       resizeObserver.observe(mapContainerRef.current);
@@ -222,6 +282,56 @@ const MapViewer = memo(function MapViewer({
     });
 
     mapInstanceRef.current = map;
+
+    // Otomatis fokus ke lokasi perangkat saat ini (real-time & presisi tinggi)
+    if ("geolocation" in navigator) {
+      let firstFix = true;
+      geoWatchIdRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          const accText = `Lokasi Saya (±${Math.round(accuracy)} m)`;
+
+          if (!myAccuracyCircleRef.current) {
+            myAccuracyCircleRef.current = L.circle([latitude, longitude], {
+              radius: accuracy,
+              color: "#3b82f6",
+              weight: 1,
+              fillColor: "#3b82f6",
+              fillOpacity: 0.12,
+            }).addTo(map);
+          } else {
+            myAccuracyCircleRef.current.setLatLng([latitude, longitude]);
+            myAccuracyCircleRef.current.setRadius(accuracy);
+          }
+
+          if (!myLocationMarkerRef.current) {
+            myLocationMarkerRef.current = L.circleMarker([latitude, longitude], {
+              radius: 8,
+              color: "#ffffff",
+              weight: 2.5,
+              fillColor: "#2563eb",
+              fillOpacity: 1,
+            })
+              .bindTooltip(accText, { direction: "top" })
+              .addTo(map);
+          } else {
+            myLocationMarkerRef.current.setLatLng([latitude, longitude]);
+            myLocationMarkerRef.current.setTooltipContent(accText);
+          }
+
+          if (firstFix) {
+            firstFix = false;
+            map.setView([latitude, longitude], 19, { animate: true });
+          } else {
+            map.panTo([latitude, longitude], { animate: true, duration: 0.4 });
+          }
+        },
+        (err) => {
+          console.warn("[Geolocation] Tidak dapat membaca lokasi perangkat:", err.message);
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+    }
 
     return () => {
       map.remove();
@@ -450,99 +560,118 @@ const MapViewer = memo(function MapViewer({
       </div>
 
       {/* Floating Live GPS Tracker Control HUD (Pojok Kiri Bawah) */}
-      {!streetViewOpen && selectedNode && (
-        <div className="absolute bottom-3 left-3 md:bottom-4 md:left-4 z-[30] bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl px-3 py-2.5 shadow-md flex flex-wrap items-center gap-3 max-w-[calc(100%-70px)]">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                selectedNode.isSimulating ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-              }`}
-            />
-            <div className="leading-tight min-w-0">
-              <div className="text-[11px] font-bold text-slate-900 truncate">
-                Unit 0{selectedNode.id} &middot; {selectedNode.visitorName}
+      {(() => {
+        const activeNode = nodes.find((n) => n.id === selectedNodeId) ?? nodes[0];
+        if (!activeNode) return null;
+        const statusLabel =
+          activeNode.status === "SOS"
+            ? "SOS"
+            : activeNode.status === "OUT_OF_ZONE"
+            ? "Keluar Zona"
+            : "Aman";
+        const statusColor =
+          activeNode.status === "SOS"
+            ? "text-rose-400"
+            : activeNode.status === "OUT_OF_ZONE"
+            ? "text-amber-400"
+            : "text-emerald-400";
+        return (
+          <div className="absolute bottom-3 left-3 z-[30] flex flex-wrap items-end gap-2.5 pointer-events-none select-none">
+            <div className="max-w-[270px] rounded-xl bg-black/65 backdrop-blur-sm text-white px-3.5 py-2.5 shadow-lg border border-white/10">
+              <div className="flex items-center justify-between gap-3 mb-1">
+                <span className="text-xs font-semibold tracking-tight truncate">
+                  {activeNode.visitorName}
+                </span>
+                <span className="text-[10px] font-medium text-white/75 shrink-0">
+                  Unit {String(activeNode.id).padStart(2, "0")}
+                </span>
               </div>
-              <div className="text-[10px] text-slate-600 tabular-nums">
-                {selectedNode.lat.toFixed(6)}, {selectedNode.lng.toFixed(6)}
-                {typeof selectedNode.distanceMeters === "number" && (
-                  <span className="ml-1.5 text-[#104f38] font-semibold">
-                    ({Math.round(selectedNode.distanceMeters)} m)
+              <div className="text-[11px] leading-snug text-white/85 space-y-0.5 tabular-nums">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-white/65">Status</span>
+                  <span className={`font-semibold ${statusColor}`}>• {statusLabel}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-white/65">RFID</span>
+                  <span className="font-medium">{activeNode.rfidUid}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-white/65">GPS</span>
+                  <span className="font-medium">
+                    {activeNode.lat.toFixed(5)}, {activeNode.lng.toFixed(5)}
                   </span>
-                )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-white/65">Baterai</span>
+                  <span className="font-medium">{activeNode.battery}%</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-white/65">RSSI</span>
+                  <span className="font-medium text-emerald-300">{activeNode.rssi} dBm</span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5">
-            {onToggleSimulate && (
+            <div className="flex items-center gap-1.5 pointer-events-auto">
               <button
                 type="button"
-                onClick={() => onToggleSimulate(selectedNode.id)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-                  selectedNode.isSimulating
-                    ? "bg-amber-500 hover:bg-amber-600 text-white"
-                    : "bg-[#104f38] hover:bg-[#0d3f2d] text-white"
+                onClick={() => onToggleSimulate?.(activeNode.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md transition-all cursor-pointer active:scale-95 ${
+                  activeNode.isSimulating
+                    ? "bg-amber-600 hover:bg-amber-700"
+                    : "bg-[#11422e] hover:bg-[#0d3524]"
                 }`}
               >
-                {selectedNode.isSimulating ? (
-                  <>
-                    <Pause className="w-3 h-3" />
-                    Jeda GPS
-                  </>
+                {activeNode.isSimulating ? (
+                  <Pause className="w-3.5 h-3.5" />
                 ) : (
-                  <>
-                    <Play className="w-3 h-3" />
-                    Gerak GPS
-                  </>
+                  <Play className="w-3.5 h-3.5" />
                 )}
+                GPS
               </button>
-            )}
 
-            {onResetGate && (
+              <button
+                type="button"
+                onClick={() => onTriggerSOS?.(activeNode.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md transition-all cursor-pointer active:scale-95 ${
+                  activeNode.sos
+                    ? "bg-rose-600 hover:bg-rose-700"
+                    : "bg-[#11422e] hover:bg-[#0d3524]"
+                }`}
+              >
+                SOS
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleZone?.(activeNode.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md transition-all cursor-pointer active:scale-95 ${
+                  activeNode.status === "OUT_OF_ZONE"
+                    ? "bg-amber-600 hover:bg-amber-700"
+                    : "bg-[#11422e] hover:bg-[#0d3524]"
+                }`}
+              >
+                Zona
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
                   setFollowSelected(true);
-                  onResetGate(selectedNode.id);
-                  if (mapInstanceRef.current) {
-                    mapInstanceRef.current.flyTo(
-                      [MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng],
-                      MARGAHAYU_GATE_COORDS.zoom,
-                      { duration: 0.9 }
-                    );
-                  }
-                }}
-                title="Kembalikan ke Gerbang Kantor Resort Margahayu"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-medium cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                Gerbang
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setFollowSelected(true);
-                if (mapInstanceRef.current) {
-                  mapInstanceRef.current.flyTo([selectedNode.lat, selectedNode.lng], 18, {
-                    duration: 0.8,
+                  mapInstanceRef.current?.setView([activeNode.lat, activeNode.lng], 17, {
+                    animate: true,
                   });
-                }
-              }}
-              title="Pusatkan kamera ke titik GPS pengunjung"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                followSelected
-                  ? "border-emerald-300 bg-emerald-50 text-[#104f38]"
-                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              <Crosshair className="w-3 h-3" />
-              Fokus
-            </button>
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white bg-[#11422e] hover:bg-[#0d3524] shadow-md transition-all cursor-pointer active:scale-95"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                Pusatkan
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
 
       {/* Street View 360 Google Maps - Full Bersih Tanpa Banner Apapun */}
       {streetViewOpen && (

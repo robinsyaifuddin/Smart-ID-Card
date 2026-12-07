@@ -1,5 +1,6 @@
-import React, { memo, useState } from "react";
-import { AlertCircle, ChevronDown, Radio, ShieldAlert, SlidersHorizontal, MapPin, User, Layers, Phone, Mail, Play, Pause, LogOut } from "lucide-react";
+import React, { memo, useState, useEffect } from "react";
+import { createPortal } from "react-dom";
+import { AlertCircle, ChevronDown, Radio, ShieldAlert, SlidersHorizontal, MapPin, User, Layers, Phone, Mail, Play, Pause, LogOut, Volume2, Eye, X } from "lucide-react";
 import type { TrackerNode } from "@/lib/types";
 import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
 
@@ -21,6 +22,9 @@ export const TNWK_REGIONS: RegionLocation[] = [
 
 interface TelemetryCardProps {
   node?: TrackerNode;
+  nodes?: TrackerNode[];
+  checkedOutCount?: number;
+  onSelectNode?: (id: number) => void;
   visibleLayers?: {
     pemanfaatan: boolean;
     danau: boolean;
@@ -38,6 +42,9 @@ interface TelemetryCardProps {
 
 const TelemetryCard = memo(function TelemetryCard({
   node,
+  nodes = [],
+  checkedOutCount = 0,
+  onSelectNode,
   visibleLayers = { pemanfaatan: true, danau: true, jalan: true, hutan: true, fasilitas: true },
   onToggleLayer,
   onTriggerSOS,
@@ -49,6 +56,19 @@ const TelemetryCard = memo(function TelemetryCard({
   const [selectedRegionId, setSelectedRegionId] = useState<string>("margahayu-gate");
   const [sosAlertOpen, setSosAlertOpen] = useState(false);
 
+  useEffect(() => {
+    if (node?.sos) {
+      setSosAlertOpen(true);
+      void triggerTrackerBuzzer(node.id, 1);
+      window.dispatchEvent(
+        new CustomEvent("smartvisitor:buzzer", { detail: "BEEP:SOS_ON" })
+      );
+    } else {
+      setSosAlertOpen(false);
+    }
+  }, [node?.id, node?.sos]);
+  const [detailNode, setDetailNode] = useState<TrackerNode | null>(null);
+
   const handleGo = () => {
     const region = TNWK_REGIONS.find((r) => r.id === selectedRegionId);
     if (region && onNavigateRegion) {
@@ -56,221 +76,203 @@ const TelemetryCard = memo(function TelemetryCard({
     }
   };
 
-  if (!node) {
-    return (
-      <div className="flex flex-col h-full gap-2.5 overflow-hidden">
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-2 text-center">
-          <div className="text-xs font-bold text-slate-900">Semua Pengunjung Sudah Check-Out</div>
-          <p className="text-[11px] text-slate-500">
-            Silakan buka menu Registrasi &amp; RFID untuk melakukan demo Check-In pengunjung baru di Gerbang Margahayu.
-          </p>
-        </div>
-      </div>
+  const triggerTrackerBuzzer = async (trackerId: number, cmd: 0 | 1) => {
+    // Kirim lewat USB Serial (Gate Station) jika sedang terhubung
+    window.dispatchEvent(
+      new CustomEvent("smartvisitor:buzzer", { detail: `CMD:${trackerId},${cmd}` })
     );
-  }
+    // Fallback kirim lewat MQTT jika pakai mode Wi-Fi/MQTT
+    try {
+      await fetch("/api/buzzer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trackerId, cmd }),
+      });
+    } catch {
+      // abaikan jika MQTT tidak aktif
+    }
+  };
 
   return (
     <div className="flex flex-col h-full gap-2.5 overflow-hidden">
-      {/* 1 & 2. Kontak Resor & Wisatawan + Status Telemetri & Keamanan (1 Shape Bersatu) */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 md:p-3.5 shadow-sm space-y-2.5 shrink-0">
-        {/* Kontak Resor & Wisatawan */}
-        <div className="space-y-1.5 pb-2.5 border-b border-slate-100">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <User className="w-3.5 h-3.5 text-[#104f38]" />
-              <span className="text-xs font-bold text-slate-900 tracking-tight">Kontak Resor &amp; Wisatawan</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] tabular-nums font-medium text-slate-600">
-                Unit 0{node.id}
-              </span>
-            </div>
+      {/* 1. Ringkasan KPI Mini Sejajar */}
+      <div className="grid grid-cols-3 gap-2 shrink-0">
+        <div className="bg-white border border-slate-200/90 rounded-xl px-2 py-2 shadow-sm flex flex-col items-center justify-center text-center">
+          <div className="w-8 h-8 rounded-full border-2 border-emerald-500 flex items-center justify-center text-[11px] font-bold text-slate-900 tabular-nums">
+            {String(nodes.length).padStart(2, "0")}
           </div>
-
-          <div className="space-y-0.5">
-            <div className="text-sm font-bold text-slate-900 leading-tight">
-              {node.visitorName}
-            </div>
-            <div className="flex items-center gap-3 text-[11px] text-slate-700 pt-0.5">
-              <span className="flex items-center gap-1.5"><Phone className="w-3 h-3 text-[#104f38]" /> {node.phone || "0821-7788-9900"}</span>
-            </div>
-          </div>
+          <span className="mt-1 text-[10px] font-semibold text-slate-700 leading-tight">
+            Di Kawasan
+          </span>
         </div>
+        <div className="bg-white border border-slate-200/90 rounded-xl px-2 py-2 shadow-sm flex flex-col items-center justify-center text-center">
+          <div className="w-8 h-8 rounded-full border-2 border-blue-500 flex items-center justify-center text-[11px] font-bold text-slate-900 tabular-nums">
+            {String(checkedOutCount).padStart(2, "0")}
+          </div>
+          <span className="mt-1 text-[10px] font-semibold text-slate-700 leading-tight">
+            Telah Keluar
+          </span>
+        </div>
+        <div className="bg-white border border-slate-200/90 rounded-xl px-2 py-2 shadow-sm flex flex-col items-center justify-center text-center">
+          <div className="w-8 h-8 rounded-full border-2 border-slate-400 flex items-center justify-center text-[11px] font-bold text-slate-900 tabular-nums">
+            {String(Math.max(0, 8 - nodes.length)).padStart(2, "0")}
+          </div>
+          <span className="mt-1 text-[10px] font-semibold text-slate-700 leading-tight">
+            Unit Tersedia
+          </span>
+        </div>
+      </div>
 
-        {/* Status Telemetri & Keamanan */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Radio className="w-3.5 h-3.5 text-[#104f38]" />
-              <span className="text-xs font-bold text-slate-900 tracking-tight">Status Telemetri &amp; Keamanan</span>
-            </div>
-            <span className={`text-[11px] font-medium ${node.zone === "RESTRICTED" ? "text-rose-600" : "text-emerald-700"}`}>
-              &bull; {node.zone === "RESTRICTED" ? "Perimeter Alert" : "Aman"}
+      {/* 2. Tabel Wisatawan Aktif (Nama, Unit, Tombol Mata) */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 shadow-sm flex-1 min-h-0 flex flex-col">
+        <div className="flex items-center justify-between mb-2 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5 text-[#104f38]" />
+            <span className="text-xs font-bold text-slate-900 tracking-tight">
+              Wisatawan Aktif
             </span>
           </div>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {nodes.length} Terlacak
+          </span>
+        </div>
 
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-slate-800">
-              {node.zone === "RESTRICTED"
-                ? "Pelanggaran Perimeter: Berada di Zona Inti"
-                : "Dalam Batas Jalur Trekking Resmi"}
-            </div>
-            <div className="text-[11px] text-slate-600 space-y-1 pt-0.5">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">RFID:</span>
-                <span className="tabular-nums text-slate-800 font-bold">{node.rfidUid}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">GPS Koordinat:</span>
-                <span className="font-bold text-slate-800 tabular-nums">
-                  {node.lat.toFixed(5)}, {node.lng.toFixed(5)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">Baterai:</span>
-                <span className="font-bold text-slate-800">{node.batteryPct}% ({node.batteryMv}mV)</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">PDR / RSSI:</span>
-                <span className="font-bold text-[#104f38]">{node.pdr}% &middot; {node.rssi} dBm</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-1 flex items-center gap-1.5">
-            {onToggleSimulate && (
-              <button
-                onClick={() => onToggleSimulate(node.id)}
-                className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 ${
-                  node.isSimulating
-                    ? "bg-amber-500 hover:bg-amber-600 text-white"
-                    : "bg-emerald-700 hover:bg-emerald-800 text-white"
-                }`}
-              >
-                {node.isSimulating ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                {node.isSimulating ? "Jeda GPS" : "Simulasi GPS"}
-              </button>
-            )}
-            <button
-              onClick={() => {
-                const nextSos = !node.sos;
-                onTriggerSOS(node.id);
-                window.dispatchEvent(
-                  new CustomEvent("smartvisitor:buzzer", {
-                    detail: nextSos ? "BEEP:SOS_ON" : "BEEP:SOS_OFF",
-                  })
-                );
-                setSosAlertOpen(nextSos);
-              }}
-              className={`flex-1 py-1.5 px-2 text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer ${
-                node.sos
-                  ? "bg-rose-600 text-white hover:bg-rose-700"
-                  : "bg-white hover:bg-slate-50 text-slate-700 border border-slate-200"
-              }`}
-            >
-              {node.sos ? "Reset SOS" : "Simulasi SOS"}
-            </button>
-            <button
-              onClick={() => onToggleZone(node.id)}
-              className="flex-1 py-1.5 px-2 bg-[#104f38] hover:bg-[#0d3f2d] text-white text-[11px] font-bold rounded-xl transition-all shadow-xs cursor-pointer"
-            >
-              Simulasi Zona
-            </button>
-          </div>
+        <div className="flex-1 min-h-0 overflow-y-auto border border-slate-100 rounded-xl">
+          <table className="w-full text-left border-collapse text-[11px]">
+            <thead className="bg-white text-slate-500 sticky top-0 z-10 border-b border-slate-100">
+              <tr>
+                <th className="py-1.5 px-2.5 font-semibold">Nama</th>
+                <th className="py-1.5 px-2 font-semibold">Unit</th>
+                <th className="py-1.5 px-2.5 font-semibold text-right">Detail</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {nodes.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="py-4 text-center text-slate-400">
+                    Belum ada wisatawan aktif.
+                  </td>
+                </tr>
+              ) : (
+                nodes.map((n) => (
+                  <tr
+                    key={n.id}
+                    onClick={() => onSelectNode?.(n.id)}
+                    className="cursor-pointer transition-colors hover:bg-slate-50/60"
+                  >
+                    <td className="py-1.5 px-2.5 font-semibold text-slate-800 truncate max-w-[140px]">
+                      {n.visitorName}
+                    </td>
+                    <td className="py-1.5 px-2 text-slate-600 tabular-nums whitespace-nowrap">
+                      Unit {String(n.id).padStart(2, "0")}
+                    </td>
+                    <td className="py-1.5 px-2.5 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDetailNode(n);
+                          }}
+                          title="Lihat Detail Pengunjung"
+                          className="inline-flex items-center justify-center p-1 rounded-lg text-slate-500 hover:text-[#104f38] hover:bg-emerald-50 transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectNode?.(n.id);
+                            onNavigateRegion?.({
+                              id: `track-node-${n.id}`,
+                              name: `${n.visitorName} (Unit 0${n.id})`,
+                              lat: n.lat,
+                              lng: n.lng,
+                              zoom: 18,
+                            });
+                          }}
+                          title="Zoom ke Lokasi Pengunjung"
+                          className="w-6 h-6 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 flex items-center justify-center text-emerald-700 transition-colors shrink-0 cursor-pointer"
+                        >
+                          <MapPin className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* 3. Dropdown Lokasi Wilayah & Layer Fasilitas/Zonasi (1 Shape Rapi Bersatu) */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-3 md:p-3.5 shadow-sm space-y-2.5 flex-1 flex flex-col justify-between min-h-0">
-        {/* Dropdown Pilihan Wilayah & Tombol Go */}
-        <div className="flex items-center gap-2 pb-2 border-b border-slate-100 shrink-0">
-          <div className="relative flex-1 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5 shadow-2xs flex items-center">
-            <MapPin className="w-3.5 h-3.5 text-[#104f38] mr-2 shrink-0" />
-            <select
-              value={selectedRegionId}
-              onChange={(e) => setSelectedRegionId(e.target.value)}
-              className="w-full text-xs font-semibold text-slate-700 bg-transparent focus:outline-none appearance-none cursor-pointer pr-4"
-            >
-              {TNWK_REGIONS.map((region) => (
-                <option key={region.id} value={region.id}>
-                  {region.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-          </div>
-          <button
-            type="button"
-            onClick={handleGo}
-            className="bg-[#104f38] hover:bg-[#0d3f2d] text-white text-xs font-bold px-3.5 py-1.5 rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer"
+      {/* Modal Detail Lengkap Pengunjung */}
+      {detailNode &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4"
+            onClick={() => setDetailNode(null)}
           >
-            Go
-          </button>
-        </div>
+            <div
+              className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <User className="w-4 h-4 text-[#104f38]" />
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Detail Pengunjung
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailNode(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-        {/* Header Layer Checklist */}
-        <div className="flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <Layers className="w-3.5 h-3.5 text-[#104f38]" />
-            <span className="text-xs font-bold text-slate-900 tracking-tight">Layer Fasilitas &amp; Zonasi PLG</span>
-          </div>
-          <span className="text-[10px] text-emerald-800 font-semibold">&bull; Active</span>
-        </div>
-
-        {/* 1-Column Checkbox List (Ke Bawah) */}
-        <div className="flex flex-col gap-2 text-[11px] font-medium text-slate-700 flex-1 content-center">
-          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
-            <input
-              type="checkbox"
-              checked={visibleLayers.pemanfaatan}
-              onChange={() => onToggleLayer && onToggleLayer("pemanfaatan")}
-              className="rounded text-[#104f38] focus:ring-0 cursor-pointer"
-            />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#16a34a]"></span>
-            <span>Arena Wisata Gajah</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
-            <input
-              type="checkbox"
-              checked={visibleLayers.danau}
-              onChange={() => onToggleLayer && onToggleLayer("danau")}
-              className="rounded text-[#104f38] focus:ring-0 cursor-pointer"
-            />
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-            <span>Danau Pemandian</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
-            <input
-              type="checkbox"
-              checked={visibleLayers.jalan}
-              onChange={() => onToggleLayer && onToggleLayer("jalan")}
-              className="rounded text-[#104f38] focus:ring-0 cursor-pointer"
-            />
-            <span className="w-2.5 h-1 rounded-sm bg-slate-400"></span>
-            <span>Jalan &amp; Jalur Trek</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
-            <input
-              type="checkbox"
-              checked={visibleLayers.hutan}
-              onChange={() => onToggleLayer && onToggleLayer("hutan")}
-              className="rounded text-[#104f38] focus:ring-0 cursor-pointer"
-            />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#15803d]"></span>
-            <span>Hutan Lindung Barat</span>
-          </label>
-          <label className="flex items-center gap-2 cursor-pointer select-none hover:text-slate-950">
-            <input
-              type="checkbox"
-              checked={visibleLayers.fasilitas}
-              onChange={() => onToggleLayer && onToggleLayer("fasilitas")}
-              className="rounded text-[#104f38] focus:ring-0 cursor-pointer"
-            />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#dc2626]"></span>
-            <span>Shelter &amp; Gedung Informasi (Atap Merah)</span>
-          </label>
-        </div>
-      </div>
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Nama</span>
+                  <span className="font-semibold text-slate-900">{detailNode.visitorName}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">No. HP</span>
+                  <span className="font-medium text-slate-800 tabular-nums">{detailNode.phone || "-"}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">RFID</span>
+                  <span className="font-semibold text-slate-800 tabular-nums">{detailNode.rfidUid}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">No. Unit</span>
+                  <span className="font-semibold text-slate-800 tabular-nums">
+                    Unit {String(detailNode.id).padStart(2, "0")}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Jam Masuk</span>
+                  <span className="font-medium text-slate-800 tabular-nums">{detailNode.checkInTime}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Status GPS</span>
+                  <span
+                    className={`font-semibold ${
+                      detailNode.isSimulating ? "text-emerald-700" : "text-slate-700"
+                    }`}
+                  >
+                    {detailNode.isSimulating ? "Live GPS" : "Aktif"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Pop-up Darurat SOS & Perimeter Alert */}
       {sosAlertOpen && (
@@ -283,14 +285,14 @@ const TelemetryCard = memo(function TelemetryCard({
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-rose-600">
-                    Darurat • Perimeter Alert
+                    Darurat • Butuh Bantuan
                   </span>
                 </div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Sinyal SOS / Pelanggaran Zona Hutan Terdalam
+                  Sinyal Bantuan Aktif — Pengunjung Mengalami Kendala
                 </h3>
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Pengunjung menekan tombol darurat SOS pada unit tracker atau terdeteksi memasuki area hutan terdalam di luar jalur aman. Segera hubungi atau kirim tim patroli ke koordinat berikut.
+                  Pengunjung meminta bantuan terkait kendala yang dialami di lapangan melalui tombol SOS pada unit tracker. Segera hubungi atau kirim tim patroli ke koordinat berikut.
                 </p>
               </div>
             </div>
@@ -321,6 +323,7 @@ const TelemetryCard = memo(function TelemetryCard({
                 type="button"
                 onClick={() => {
                   setSosAlertOpen(false);
+                  void triggerTrackerBuzzer(node.id, 0);
                   if (node.sos) {
                     onTriggerSOS(node.id);
                   }
@@ -336,6 +339,7 @@ const TelemetryCard = memo(function TelemetryCard({
                 type="button"
                 onClick={() => {
                   setSosAlertOpen(false);
+                  void triggerTrackerBuzzer(node.id, 1);
                   if (onNavigateRegion) {
                     onNavigateRegion({
                       id: `sos-node-${node.id}`,

@@ -145,11 +145,13 @@ function sanitizeSheetName(name: string): string {
 export function exportToXlsx<T>({
   filename,
   sheetName = "Data",
+  title,
   columns,
   rows,
 }: {
   filename: string;
   sheetName?: string;
+  title?: string;
   columns: XlsxColumn<T>[];
   rows: T[];
 }): void {
@@ -171,19 +173,30 @@ export function exportToXlsx<T>({
     .map((w, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`)
     .join("");
 
-  // Header row (Row 1)
+  const lastCol = colLetter(Math.max(0, columns.length - 1));
+  const reportTitle = title || sheetName;
+  const exportedAt = new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "long",
+    timeStyle: "short",
+  }).format(new Date());
+
+  // Title & Export Timestamp rows (Row 1 & Row 2, Row 3 blank)
+  const titleRowXml = `<row r="1" ht="26" customHeight="1"><c r="A1" s="8" t="inlineStr"><is><t xml:space="preserve">${escapeXml(reportTitle)}</t></is></c></row>`;
+  const subtitleRowXml = `<row r="2" ht="18" customHeight="1"><c r="A2" s="9" t="inlineStr"><is><t xml:space="preserve">${escapeXml(`Waktu Export: ${exportedAt} WIB`)}</t></is></c></row>`;
+
+  // Header row (Row 4)
   const headerCells = columns
     .map((col, cIdx) => {
-      const ref = `${colLetter(cIdx)}1`;
+      const ref = `${colLetter(cIdx)}4`;
       return `<c r="${ref}" s="1" t="inlineStr"><is><t xml:space="preserve">${escapeXml(col.header)}</t></is></c>`;
     })
     .join("");
-  const headerRowXml = `<row r="1" ht="28" customHeight="1">${headerCells}</row>`;
+  const headerRowXml = `<row r="4" ht="28" customHeight="1">${headerCells}</row>`;
 
-  // Data rows (Row 2..N+1)
+  // Data rows (Row 5..N+4)
   const dataRowsXml = rows
     .map((row, rIdx) => {
-      const excelRow = rIdx + 2;
+      const excelRow = rIdx + 5;
       const isEven = rIdx % 2 === 1;
       const cells = columns
         .map((col, cIdx) => {
@@ -193,15 +206,15 @@ export function exportToXlsx<T>({
           const styleIdx =
             col.align === "left"
               ? isEven
-                ? 6
-                : 5
+                ? 7
+                : 6
               : col.align === "right"
               ? isEven
-                ? 4
-                : 3
+                ? 5
+                : 4
               : isEven
-              ? 2
-              : 0;
+              ? 3
+              : 2;
 
           if (isNumeric) {
             return `<c r="${ref}" s="${styleIdx}" t="n"><v>${raw}</v></c>`;
@@ -214,8 +227,7 @@ export function exportToXlsx<T>({
     })
     .join("");
 
-  const lastCol = colLetter(Math.max(0, columns.length - 1));
-  const lastRow = rows.length + 1;
+  const lastRow = rows.length + 4;
 
   const contentTypesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -249,9 +261,11 @@ export function exportToXlsx<T>({
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<fonts count="2">` +
+    `<fonts count="4">` +
     `<font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
     `<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="13"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
+    `<font><sz val="10"/><color rgb="FF475569"/><name val="Calibri"/></font>` +
     `</fonts>` +
     `<fills count="4">` +
     `<fill><patternFill patternType="none"/></fill>` +
@@ -270,25 +284,34 @@ export function exportToXlsx<T>({
     `</border>` +
     `</borders>` +
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-    `<cellXfs count="7">` +
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf>` +
+    `<cellXfs count="10">` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
     `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="center" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="right" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" horizontal="left" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>` +
+    `<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center" horizontal="left"/></xf>` +
     `</cellXfs>` +
     `</styleSheet>`;
+
+  const mergeCellsXml =
+    columns.length > 1
+      ? `<mergeCells count="2"><mergeCell ref="A1:${lastCol}1"/><mergeCell ref="A2:${lastCol}2"/></mergeCells>`
+      : "";
 
   const sheetXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
     `<sheetFormatPr defaultRowHeight="22"/>` +
     `<cols>${colsXml}</cols>` +
-    `<sheetData>${headerRowXml}${dataRowsXml}</sheetData>` +
-    `<autoFilter ref="A1:${lastCol}${lastRow}"/>` +
+    `<sheetData>${titleRowXml}${subtitleRowXml}${headerRowXml}${dataRowsXml}</sheetData>` +
+    `<autoFilter ref="A4:${lastCol}${lastRow}"/>` +
+    mergeCellsXml +
     `</worksheet>`;
 
   const zipBytes = createZip([

@@ -43,6 +43,10 @@ export default function DashboardClient() {
   const [checkedOutVisitors, setCheckedOutVisitors] =
     useState<VisitorHistoryRecord[]>(INITIAL_CHECKED_OUT);
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(1);
+  const [serialConnected, setSerialConnected] = useState(false);
+  const [serialStatus, setSerialStatus] = useState("RDM6300 Belum Terhubung");
+  const [isRegistrationModalOpen, setIsRegistrationModalOpen] = useState(false);
+  const serialActionsRef = useRef<{ connect: () => void; disconnect: () => void } | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTabType>("monitoring");
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [incidentLogs, setIncidentLogs] = useState<IncidentLog[]>(INITIAL_LOGS);
@@ -147,6 +151,29 @@ export default function DashboardClient() {
           minute: "2-digit",
         }) + " WIB";
 
+      const parseMinutes = (label?: string): number | null => {
+        if (!label) return null;
+        const m = label.match(/(\d{1,2})[.:](\d{2})/);
+        if (!m) return null;
+        return Number(m[1]) * 60 + Number(m[2]);
+      };
+      const inMin = parseMinutes(target.checkInTime);
+      const outMin = parseMinutes(checkOutTimeStr);
+      let durationLabel = "< 1 mnt";
+      if (inMin !== null && outMin !== null) {
+        let diff = outMin - inMin;
+        if (diff < 0) diff += 24 * 60; // lewat tengah malam
+        if (diff === 0) {
+          durationLabel = "< 1 mnt";
+        } else if (diff >= 60) {
+          const hrs = Math.floor(diff / 60);
+          const mins = diff % 60;
+          durationLabel = mins > 0 ? `${hrs} jam ${mins} mnt` : `${hrs} jam`;
+        } else {
+          durationLabel = `${diff} mnt`;
+        }
+      }
+
       const historyItem: VisitorHistoryRecord = {
         id: `v-out-${Date.now()}`,
         name: target.visitorName,
@@ -156,9 +183,7 @@ export default function DashboardClient() {
         checkIn: target.checkInTime,
         checkOut: checkOutTimeStr,
         status: "CHECKED_OUT",
-        duration: target.distanceMeters
-          ? `${Math.max(1, Math.round(target.distanceMeters / 65))} mnt`
-          : "Selesai",
+        duration: durationLabel,
         distanceMeters: target.distanceMeters ?? 0,
         lastZone: target.zone,
         lastLat: target.lat,
@@ -453,6 +478,10 @@ export default function DashboardClient() {
           setActiveTab(tab);
           setIsSidebarOpen(false);
         }}
+        onOpenRegistrationModal={() => {
+          setIsRegistrationModalOpen(true);
+          setIsSidebarOpen(false);
+        }}
         isOpen={isSidebarOpen}
         onToggle={() => setIsSidebarOpen((prev) => !prev)}
         activeCount={nodes.length}
@@ -460,7 +489,14 @@ export default function DashboardClient() {
 
       {/* Konten Utama */}
       <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">
-        <Header totalVisitors={nodes.length} onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)} />
+        <Header
+          totalVisitors={nodes.length}
+          onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
+          serialConnected={serialConnected}
+          serialStatus={serialStatus}
+          onConnectSerial={() => serialActionsRef.current?.connect()}
+          onDisconnectSerial={() => serialActionsRef.current?.disconnect()}
+        />
 
         <main className={`flex-1 min-h-0 p-3 md:p-3.5 flex flex-col ${activeTab === "monitoring" ? "overflow-hidden" : "overflow-y-auto"}`}>
           {activeTab === "monitoring" && (
@@ -473,6 +509,8 @@ export default function DashboardClient() {
                     selectedNodeId={selectedNodeId}
                     onSelectNode={setSelectedNodeId}
                     onToggleSimulate={handleToggleSimulate}
+                    onTriggerSOS={handleTriggerSOS}
+                    onToggleZone={handleToggleZone}
                     onResetGate={handleResetGate}
                     targetLocation={targetLocation}
                     visibleLayers={visibleLayers}
@@ -484,6 +522,9 @@ export default function DashboardClient() {
               <div className="lg:col-span-4 flex flex-col h-full min-h-0 overflow-hidden">
                 <TelemetryCard
                   node={selectedNode}
+                  nodes={nodes}
+                  checkedOutCount={checkedOutVisitors.length}
+                  onSelectNode={setSelectedNodeId}
                   visibleLayers={visibleLayers}
                   onToggleLayer={handleToggleLayer}
                   onTriggerSOS={handleTriggerSOS}
@@ -496,10 +537,18 @@ export default function DashboardClient() {
             </div>
           )}
 
-          <div className={activeTab === "registration" ? "block" : "hidden"}>
+          <div className="hidden">
             <RegistrationManager
               nodes={nodes}
               checkedOutVisitors={checkedOutVisitors}
+              isModalOpen={isRegistrationModalOpen}
+              onOpenModal={() => setIsRegistrationModalOpen(true)}
+              onCloseModal={() => setIsRegistrationModalOpen(false)}
+              serialActionsRef={serialActionsRef}
+              onSerialStateChange={(connected, status) => {
+                setSerialConnected(connected);
+                setSerialStatus(status);
+              }}
               onRegisterSuccess={(newNode) => {
                 const logItem: IncidentLog = {
                   id: `log-${Date.now()}`,

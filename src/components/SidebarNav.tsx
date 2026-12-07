@@ -20,6 +20,7 @@ export type ActiveTabType = "monitoring" | "registration" | "analytics" | "hardw
 interface SidebarNavProps {
   activeTab: ActiveTabType;
   onSelectTab: (tab: ActiveTabType) => void;
+  onOpenRegistrationModal?: () => void;
   isOpen: boolean;
   onToggle: () => void;
   activeCount: number;
@@ -28,6 +29,7 @@ interface SidebarNavProps {
 const SidebarNav = memo(function SidebarNav({
   activeTab,
   onSelectTab,
+  onOpenRegistrationModal,
   isOpen,
   onToggle,
   activeCount,
@@ -35,23 +37,17 @@ const SidebarNav = memo(function SidebarNav({
   const menuItems = [
     {
       id: "monitoring" as const,
-      label: "Monitoring & Peta GIS",
+      label: "Monitoring & Peta",
       icon: MapPin,
-      badge: `${activeCount} Aktif`,
-    },
-    {
-      id: "registration" as const,
-      label: "Gerbang In & Out (RFID)",
-      icon: UserCheck,
     },
     {
       id: "analytics" as const,
-      label: "Laporan & Analitik",
+      label: "Ringkasan & Analitik",
       icon: FileText,
     },
     {
       id: "hardware" as const,
-      label: "Status LoRa & Hardware",
+      label: "Status & Perangkat",
       icon: Radio,
     },
   ];
@@ -68,15 +64,15 @@ const SidebarNav = memo(function SidebarNav({
 
       {/* Sidebar: Expanded (w-64) or Collapsed Icon-Only (w-[72px]) in Desktop, Drawer in Mobile */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen bg-white border-r border-slate-200/80 shadow-md lg:shadow-xs flex flex-col justify-between py-5 transition-all duration-300 ease-in-out shrink-0 select-none ${
+        className={`fixed lg:sticky top-0 left-0 z-40 h-screen bg-white border-r border-slate-200/80 shadow-md lg:shadow-xs flex flex-col justify-between pb-5 transition-all duration-300 ease-in-out shrink-0 select-none ${
           isOpen
             ? "w-64 px-4 translate-x-0"
             : "w-[72px] px-3 -translate-x-full lg:translate-x-0"
         }`}
       >
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Brand Header */}
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+          <div className="h-16 flex items-center justify-between border-b border-slate-200/80">
             <div
               onClick={onToggle}
               className={`flex items-center gap-3 cursor-pointer ${!isOpen && "mx-auto justify-center"}`}
@@ -85,10 +81,10 @@ const SidebarNav = memo(function SidebarNav({
               <img
                 src="/logo.webp"
                 alt="Smart Visitor ID"
-                width={40}
-                height={40}
+                width={36}
+                height={36}
                 decoding="async"
-                className="w-10 h-10 object-contain shrink-0 hover:scale-105 transition-transform"
+                className="w-9 h-9 object-contain shrink-0 hover:scale-105 transition-transform"
               />
               {isOpen && (
                 <div className="overflow-hidden">
@@ -165,26 +161,23 @@ const SidebarNav = memo(function SidebarNav({
                 <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-3 pb-1">
                   Zona Wilayah TNWK
                 </div>
-                <div className="px-3 py-2 rounded-xl text-xs flex items-center justify-between text-slate-700 bg-slate-50 border border-slate-100">
+                <div className="px-3 py-2 rounded-xl text-xs flex items-center text-slate-700 bg-slate-50 border border-slate-100">
                   <span className="flex items-center gap-2 truncate">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                     Zona 1: Safe Trekking
                   </span>
-                  <span className="text-[10px] text-slate-400">Bebas</span>
                 </div>
-                <div className="px-3 py-2 rounded-xl text-xs flex items-center justify-between text-slate-700 bg-slate-50 border border-slate-100">
+                <div className="px-3 py-2 rounded-xl text-xs flex items-center text-slate-700 bg-slate-50 border border-slate-100">
                   <span className="flex items-center gap-2 truncate">
                     <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                     Zona 2: Penyangga
                   </span>
-                  <span className="text-[10px] text-slate-400">Ranger</span>
                 </div>
-                <div className="px-3 py-2 rounded-xl text-xs flex items-center justify-between text-slate-700 bg-slate-50 border border-slate-100">
+                <div className="px-3 py-2 rounded-xl text-xs flex items-center text-slate-700 bg-slate-50 border border-slate-100">
                   <span className="flex items-center gap-2 truncate">
                     <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                     Zona 3: Inti Bahaya
                   </span>
-                  <span className="text-[10px] text-rose-600 font-medium">Ketara</span>
                 </div>
               </>
             ) : (
@@ -207,7 +200,7 @@ const SidebarNav = memo(function SidebarNav({
                   Posko Siaga Pengunjung
                 </p>
                 <button
-                  onClick={() => onSelectTab("registration")}
+                  onClick={() => (onOpenRegistrationModal ? onOpenRegistrationModal() : onSelectTab("registration"))}
                   className="w-full py-2 px-3 rounded-xl bg-white text-[#104f38] text-xs font-semibold hover:bg-emerald-50 transition-all shadow-2xs active:scale-95 cursor-pointer"
                 >
                   Registrasi Tamu Baru
