@@ -9,7 +9,7 @@ import IncidentLogFeed from "./IncidentLogFeed";
 import RegistrationManager from "./RegistrationManager";
 import AnalyticsReport from "./AnalyticsReport";
 import HardwareManager from "./HardwareManager";
-import type { TrackerNode, IncidentLog, VisitorHistoryRecord } from "@/lib/types";
+import type { TrackerNode, IncidentLog, VisitorHistoryRecord, NrfGpsLog } from "@/lib/types";
 import {
   INITIAL_NODES,
   INITIAL_CHECKED_OUT,
@@ -50,6 +50,7 @@ export default function DashboardClient() {
   const [activeTab, setActiveTab] = useState<ActiveTabType>("monitoring");
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [incidentLogs, setIncidentLogs] = useState<IncidentLog[]>(INITIAL_LOGS);
+  const [nrfGpsLogs, setNrfGpsLogs] = useState<NrfGpsLog[]>([]);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const nodesRef = useRef<TrackerNode[]>(INITIAL_NODES);
 
@@ -94,11 +95,13 @@ export default function DashboardClient() {
             nodes?: TrackerNode[];
             checkedOutVisitors?: VisitorHistoryRecord[];
             incidentLogs?: IncidentLog[];
+            nrfGpsLogs?: NrfGpsLog[];
           };
           if (active && data.ok && Array.isArray(data.nodes)) {
             setNodes(data.nodes);
             setCheckedOutVisitors(data.checkedOutVisitors ?? []);
             setIncidentLogs(data.incidentLogs ?? []);
+            setNrfGpsLogs(data.nrfGpsLogs ?? []);
             setSelectedNodeId(data.nodes[0]?.id ?? null);
             setIsHydrated(true);
             return;
@@ -119,6 +122,126 @@ export default function DashboardClient() {
       active = false;
     };
   }, []);
+
+  // Terima update telemetri GPS live dari Web Serial (RegistrationManager)
+  useEffect(() => {
+    const onTelemetry = (e: Event) => {
+      const updated = (e as CustomEvent<TrackerNode>).detail;
+      if (!updated || typeof updated.id !== "number") return;
+      setNodes((prev) => {
+        const existing = prev.find((n) => n.id === updated.id);
+        if (existing && !existing.sos && updated.sos) {
+          const sosLog: IncidentLog = {
+            id: `sos-${updated.id}-${Date.now()}`,
+            time: updated.lastPing || new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+            text: `SOS DARURAT dari ${updated.visitorName} (Unit 0${updated.id}) via tombol fisik!`,
+            type: "danger",
+            unitId: updated.id,
+            lat: updated.lat,
+            lng: updated.lng,
+          };
+          setIncidentLogs((logs) => [sosLog, ...logs]);
+        }
+        return prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n));
+      });
+    };
+    window.addEventListener("smartvisitor:telemetry", onTelemetry);
+    const onNrfLog = (e: Event) => {
+      const log = (e as CustomEvent<NrfGpsLog>).detail;
+      if (!log || typeof log.id !== "string") return;
+      setNrfGpsLogs((prev) => [log, ...prev].slice(0, 100));
+    };
+    window.addEventListener("smartvisitor:nrf-log", onNrfLog);
+    return () => {
+      window.removeEventListener("smartvisitor:telemetry", onTelemetry);
+      window.removeEventListener("smartvisitor:nrf-log", onNrfLog);
+    };
+  }, []);
+
+  // Sinkronkan log GPS nRF dari /api/nrf-logs secara real-time ke state nodes (MapViewer) & nrfGpsLogs
+  useEffect(() => {
+    if (!isHydrated) return;
+    let cancelled = false;
+    const syncNrfLogsToMap = async () => {
+      try {
+        const res = await fetch("/api/nrf-logs", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { ok?: boolean; logs?: NrfGpsLog[] };
+        if (!data?.ok || !Array.isArray(data.logs) || cancelled) return;
+
+        setNrfGpsLogs((prev) => {
+          const dbLogs = data.logs!;
+          const dbIds = new Set(dbLogs.map((l) => l.id));
+          const pendingLocal = prev.filter((l) => !dbIds.has(l.id));
+          return [...pendingLocal, ...dbLogs].slice(0, 100);
+        });
+
+        // Ambil paket terbaru per trackerId yang memiliki koordinat valid
+        const latestByTracker = new Map<number, NrfGpsLog>();
+        for (const log of data.logs) {
+          if (!latestByTracker.has(log.trackerId) && (log.lat !== 0 || log.lng !== 0)) {
+            latestByTracker.set(log.trackerId, log);
+          }
+        }
+
+        if (latestByTracker.size === 0) return;
+
+        setNodes((prev) =>
+          prev.map((node) => {
+            const latest = latestByTracker.get(node.id);
+            if (!latest) return node;
+            if (
+              node.lat === latest.lat &&
+              node.lng === latest.lng &&
+              node.sos === latest.sos &&
+              node.sequenceNumber === latest.seq
+            ) {
+              return node;
+            }
+            const existingTrail = Array.isArray(node.trail) ? node.trail : [];
+            const lastPt = existingTrail[existingTrail.length - 1];
+            const moved = !lastPt || lastPt[0] !== latest.lat || lastPt[1] !== latest.lng;
+            const isInitialDummyPoint =
+              existingTrail.length === 1 &&
+              (node.distanceMeters ?? 0) === 0 &&
+              Math.abs(lastPt[0] - MARGAHAYU_GATE_COORDS.lat) < 0.0001 &&
+              Math.abs(lastPt[1] - MARGAHAYU_GATE_COORDS.lng) < 0.0001 &&
+              haversineMeters(lastPt[0], lastPt[1], latest.lat, latest.lng) > 500;
+            const stepDist =
+              moved && lastPt && !isInitialDummyPoint
+                ? haversineMeters(lastPt[0], lastPt[1], latest.lat, latest.lng)
+                : 0;
+            const nextDistance =
+              (node.distanceMeters ?? 0) + (stepDist >= 0.5 ? stepDist : 0);
+            const nextTrail: [number, number][] = isInitialDummyPoint
+              ? [[latest.lat, latest.lng]]
+              : moved
+              ? [...existingTrail, [latest.lat, latest.lng] as [number, number]].slice(-120)
+              : existingTrail;
+            return {
+              ...node,
+              lat: latest.lat,
+              lng: latest.lng,
+              sos: node.sos || latest.sos,
+              sequenceNumber: latest.seq || node.sequenceNumber,
+              lastPing: latest.recordedAt || node.lastPing,
+              trail: nextTrail,
+              distanceMeters: nextDistance,
+            };
+          })
+        );
+      } catch {
+        // Abaikan error polling sementara
+      }
+    };
+
+    void syncNrfLogsToMap();
+    const interval = setInterval(syncNrfLogsToMap, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [isHydrated]);
 
   // Simpan setiap perubahan simulasi (Check-In, pergerakan GPS, Check-Out, Log) ke LocalStorage
   useEffect(() => {
@@ -227,11 +350,13 @@ export default function DashboardClient() {
           nodes?: TrackerNode[];
           checkedOutVisitors?: VisitorHistoryRecord[];
           incidentLogs?: IncidentLog[];
+          nrfGpsLogs?: NrfGpsLog[];
         };
         if (fresh.ok && Array.isArray(fresh.nodes)) {
           setNodes(fresh.nodes);
           setCheckedOutVisitors(fresh.checkedOutVisitors ?? []);
           setIncidentLogs(fresh.incidentLogs ?? []);
+          setNrfGpsLogs(fresh.nrfGpsLogs ?? []);
           setSelectedNodeId(fresh.nodes[0]?.id ?? null);
           setTargetLocation(null);
           return;
@@ -244,6 +369,7 @@ export default function DashboardClient() {
     setNodes(fresh.nodes);
     setCheckedOutVisitors(fresh.checkedOutVisitors);
     setIncidentLogs(fresh.incidentLogs);
+    setNrfGpsLogs([]);
     setSelectedNodeId(fresh.selectedNodeId);
     setTargetLocation(null);
   }, []);
@@ -562,12 +688,14 @@ export default function DashboardClient() {
                 setNodes((prev) => [...prev.filter((n) => n.id !== newNode.id), newNode]);
                 setSelectedNodeId(newNode.id);
                 setActiveTab("monitoring");
-                setTargetLocation({
-                  lat: MARGAHAYU_GATE_COORDS.lat,
-                  lng: MARGAHAYU_GATE_COORDS.lng,
-                  zoom: MARGAHAYU_GATE_COORDS.zoom,
-                  timestamp: Date.now(),
-                });
+                if (newNode.lastPing === "Live GPS") {
+                  setTargetLocation({
+                    lat: newNode.lat,
+                    lng: newNode.lng,
+                    zoom: 18,
+                    timestamp: Date.now(),
+                  });
+                }
                 setIncidentLogs((prev) => [logItem, ...prev]);
                 void postJson("/api/visitors/checkin", {
                   node: newNode,
@@ -584,6 +712,8 @@ export default function DashboardClient() {
               nodes={nodes}
               checkedOutVisitors={checkedOutVisitors}
               incidentLogs={incidentLogs}
+              nrfGpsLogs={nrfGpsLogs}
+              serialConnected={serialConnected}
               onResetDemo={handleResetDemo}
             />
           )}

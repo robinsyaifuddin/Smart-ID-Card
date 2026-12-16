@@ -197,6 +197,19 @@ const TelemetryCard = memo(function TelemetryCard({
                         >
                           <MapPin className="w-3 h-3" />
                         </button>
+                        {onCheckOut && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onCheckOut(n.id);
+                            }}
+                            title="Check-Out Pengunjung"
+                            className="w-6 h-6 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200/80 flex items-center justify-center text-rose-600 transition-colors shrink-0 cursor-pointer"
+                          >
+                            <LogOut className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

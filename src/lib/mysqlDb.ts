@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
 import type {
   IncidentLog,
+  NrfGpsLog,
   TrackerNode,
   VisitorHistoryRecord,
   ZoneRiskLevel,
@@ -15,6 +16,7 @@ import {
 const globalForMysql = globalThis as unknown as {
   __smartVisitorPool?: Pool;
   __smartVisitorSchemaReady?: Promise<void>;
+  __smartVisitorNrfTableReady?: Promise<void>;
 };
 
 function getPool(): Pool {
@@ -166,6 +168,23 @@ async function createTablesIfNeeded(pool: Pool): Promise<void> {
       CONSTRAINT fk_incident_visitor
         FOREIGN KEY (visitor_id) REFERENCES visitors(id)
         ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS nrf_gps_logs (
+      id VARCHAR(64) PRIMARY KEY,
+      unit_id SMALLINT NOT NULL,
+      visitor_name VARCHAR(120) NULL,
+      latitude DECIMAL(10, 7) NOT NULL,
+      longitude DECIMAL(10, 7) NOT NULL,
+      status_sos TINYINT(1) NOT NULL DEFAULT 0,
+      sequence_number BIGINT NOT NULL DEFAULT 0,
+      raw_payload TEXT NULL,
+      source VARCHAR(20) NOT NULL DEFAULT 'USB_NRF',
+      time_label VARCHAR(32) NOT NULL,
+      recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_nrf_gps_recorded (recorded_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 }
@@ -347,6 +366,31 @@ export async function ensureDatabaseReady(): Promise<Pool> {
     });
   }
   await globalForMysql.__smartVisitorSchemaReady;
+  if (!globalForMysql.__smartVisitorNrfTableReady) {
+    globalForMysql.__smartVisitorNrfTableReady = pool
+      .query(`
+        CREATE TABLE IF NOT EXISTS nrf_gps_logs (
+          id VARCHAR(64) PRIMARY KEY,
+          unit_id SMALLINT NOT NULL,
+          visitor_name VARCHAR(120) NULL,
+          latitude DECIMAL(10, 7) NOT NULL,
+          longitude DECIMAL(10, 7) NOT NULL,
+          status_sos TINYINT(1) NOT NULL DEFAULT 0,
+          sequence_number BIGINT NOT NULL DEFAULT 0,
+          raw_payload TEXT NULL,
+          source VARCHAR(20) NOT NULL DEFAULT 'USB_NRF',
+          time_label VARCHAR(32) NOT NULL,
+          recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_nrf_gps_recorded (recorded_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `)
+      .then(() => undefined)
+      .catch((err) => {
+        globalForMysql.__smartVisitorNrfTableReady = undefined;
+        throw err;
+      });
+  }
+  await globalForMysql.__smartVisitorNrfTableReady;
   return pool;
 }
 
@@ -379,6 +423,7 @@ export async function getDashboardState(): Promise<{
   nodes: TrackerNode[];
   checkedOutVisitors: VisitorHistoryRecord[];
   incidentLogs: IncidentLog[];
+  nrfGpsLogs: NrfGpsLog[];
 }> {
   const pool = await ensureDatabaseReady();
 
@@ -512,7 +557,96 @@ export async function getDashboardState(): Promise<{
     lng: row.longitude !== null ? Number(row.longitude) : undefined,
   }));
 
-  return { nodes, checkedOutVisitors, incidentLogs };
+  const [nrfRows] = await pool.query<RowDataPacket[]>(`
+    SELECT
+      id,
+      unit_id,
+      visitor_name,
+      latitude,
+      longitude,
+      status_sos,
+      sequence_number,
+      raw_payload,
+      source,
+      time_label,
+      UNIX_TIMESTAMP(recorded_at) * 1000 AS recorded_at_ms
+    FROM nrf_gps_logs
+    ORDER BY recorded_at DESC
+    LIMIT 100
+  `);
+
+  const nrfGpsLogs: NrfGpsLog[] = nrfRows.map((row) => ({
+    id: row.id,
+    trackerId: Number(row.unit_id),
+    visitorName: row.visitor_name ?? undefined,
+    lat: Number(row.latitude),
+    lng: Number(row.longitude),
+    sos: Boolean(row.status_sos),
+    seq: Number(row.sequence_number ?? 0),
+    rawPayload: row.raw_payload ?? undefined,
+    source: row.source === "MQTT_NRF" ? "MQTT_NRF" : "USB_NRF",
+    recordedAt: row.time_label,
+    recordedAtMs: Number(row.recorded_at_ms ?? 0),
+  }));
+
+  return { nodes, checkedOutVisitors, incidentLogs, nrfGpsLogs };
+}
+
+export async function insertNrfGpsLogDb(log: NrfGpsLog): Promise<void> {
+  const pool = await ensureDatabaseReady();
+  await pool.query(
+    `INSERT IGNORE INTO nrf_gps_logs (
+      id, unit_id, visitor_name, latitude, longitude, status_sos, sequence_number, raw_payload, source, time_label
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      log.id,
+      log.trackerId,
+      log.visitorName ?? null,
+      log.lat,
+      log.lng,
+      log.sos ? 1 : 0,
+      log.seq,
+      log.rawPayload ?? null,
+      log.source,
+      log.recordedAt,
+    ]
+  );
+}
+
+export async function getNrfGpsLogsDb(limit = 100): Promise<NrfGpsLog[]> {
+  const pool = await ensureDatabaseReady();
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT
+      id,
+      unit_id,
+      visitor_name,
+      latitude,
+      longitude,
+      status_sos,
+      sequence_number,
+      raw_payload,
+      source,
+      time_label,
+      UNIX_TIMESTAMP(recorded_at) * 1000 AS recorded_at_ms
+    FROM nrf_gps_logs
+    ORDER BY recorded_at DESC
+    LIMIT ?`,
+    [limit]
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    trackerId: Number(row.unit_id),
+    visitorName: row.visitor_name ?? undefined,
+    lat: Number(row.latitude),
+    lng: Number(row.longitude),
+    sos: Boolean(row.status_sos),
+    seq: Number(row.sequence_number ?? 0),
+    rawPayload: row.raw_payload ?? undefined,
+    source: row.source === "MQTT_NRF" ? "MQTT_NRF" : "USB_NRF",
+    recordedAt: row.time_label,
+    recordedAtMs: Number(row.recorded_at_ms ?? 0),
+  }));
 }
 
 export async function checkInVisitorDb(
@@ -826,8 +960,10 @@ export async function resetDemoDatabase(): Promise<{
   nodes: TrackerNode[];
   checkedOutVisitors: VisitorHistoryRecord[];
   incidentLogs: IncidentLog[];
+  nrfGpsLogs: NrfGpsLog[];
 }> {
   const pool = await ensureDatabaseReady();
+  await pool.query("DELETE FROM nrf_gps_logs");
   await pool.query("DELETE FROM telemetry_logs");
   await pool.query("DELETE FROM security_incidents");
   await pool.query("DELETE FROM visitors");

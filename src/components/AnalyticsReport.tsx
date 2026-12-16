@@ -9,13 +9,15 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import type { TrackerNode, VisitorHistoryRecord, IncidentLog, ZoneRiskLevel } from "@/lib/types";
+import type { TrackerNode, VisitorHistoryRecord, IncidentLog, NrfGpsLog, ZoneRiskLevel } from "@/lib/types";
 import ExcelDataTable, { type ExcelColumnDef, type ExcelFilterDef } from "@/components/ExcelDataTable";
 
 interface AnalyticsReportProps {
   nodes?: TrackerNode[];
   checkedOutVisitors?: VisitorHistoryRecord[];
   incidentLogs?: IncidentLog[];
+  nrfGpsLogs?: NrfGpsLog[];
+  serialConnected?: boolean;
   onResetDemo?: () => void;
 }
 
@@ -40,6 +42,8 @@ const AnalyticsReport = memo(function AnalyticsReport({
   nodes = [],
   checkedOutVisitors = [],
   incidentLogs = [],
+  nrfGpsLogs = [],
+  serialConnected = false,
   onResetDemo,
 }: AnalyticsReportProps) {
   const [period, setPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
@@ -47,6 +51,32 @@ const AnalyticsReport = memo(function AnalyticsReport({
   const [isRecapModalOpen, setIsRecapModalOpen] = useState(false);
   const [dbNodes, setDbNodes] = useState<TrackerNode[]>([]);
   const [dbCheckedOut, setDbCheckedOut] = useState<VisitorHistoryRecord[]>([]);
+  const [dbNrfLogs, setDbNrfLogs] = useState<NrfGpsLog[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const pollNrf = () => {
+      fetch("/api/nrf-logs", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data?.ok && Array.isArray(data.logs)) {
+            setDbNrfLogs(data.logs);
+          }
+        })
+        .catch(() => {});
+    };
+    const interval = setInterval(pollNrf, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,11 +86,22 @@ const AnalyticsReport = memo(function AnalyticsReport({
         if (cancelled || !data?.ok) return;
         if (Array.isArray(data.nodes)) setDbNodes(data.nodes);
         if (Array.isArray(data.checkedOutVisitors)) setDbCheckedOut(data.checkedOutVisitors);
+        if (Array.isArray(data.nrfGpsLogs)) setDbNrfLogs(data.nrfGpsLogs);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    const onNrfLog = (e: Event) => {
+      const log = (e as CustomEvent<NrfGpsLog>).detail;
+      if (!log || typeof log.id !== "string") return;
+      setDbNrfLogs((prev) => [log, ...prev].slice(0, 100));
+    };
+    window.addEventListener("smartvisitor:nrf-log", onNrfLog);
+    return () => window.removeEventListener("smartvisitor:nrf-log", onNrfLog);
   }, []);
 
   useEffect(() => {
@@ -77,6 +118,7 @@ const AnalyticsReport = memo(function AnalyticsReport({
 
   const effectiveNodes = nodes.length > 0 ? nodes : dbNodes;
   const effectiveCheckedOut = checkedOutVisitors.length > 0 ? checkedOutVisitors : dbCheckedOut;
+  const effectiveNrfLogs = nrfGpsLogs.length > 0 ? nrfGpsLogs : dbNrfLogs;
 
   const activeCount = effectiveNodes.length;
   const checkedOutCount = effectiveCheckedOut.length;
@@ -575,18 +617,8 @@ const AnalyticsReport = memo(function AnalyticsReport({
           </p>
         </div>
 
-        {/* Tab Filter Periode & Reset LocalStorage */}
+        {/* Tab Filter Periode */}
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {onResetDemo && (
-            <button
-              type="button"
-              onClick={onResetDemo}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 shadow-xs cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Demo
-            </button>
-          )}
           <div className="flex items-center gap-1 bg-white border border-slate-200/80 p-1 rounded-xl text-xs shadow-xs">
           <button
             onClick={() => setPeriod("daily")}
@@ -667,37 +699,10 @@ const AnalyticsReport = memo(function AnalyticsReport({
         </div>
       </div>
 
-      {/* Grid: Sebaran Zona (Kiri), Rekapitulasi Kunjungan (Tengah), Bar Chart Bulanan (Kanan) */}
+      {/* Grid: Rekapitulasi Kunjungan (Kiri), Bar Chart Bulanan (Kanan) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Sebaran Zona */}
-        <div className="lg:col-span-4 h-full flex flex-col bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <div className="flex items-center gap-2 min-w-0">
-              <MapPin className="w-4 h-4 text-teal-700 shrink-0" />
-              <h3 className="text-xs font-semibold text-slate-900 tracking-tight truncate">
-                Sebaran Zona Wisata Terbanyak
-              </h3>
-            </div>
-            <span className="text-[11px] text-slate-400 shrink-0">Persentase</span>
-          </div>
-
-          <div className="space-y-4 pt-1 flex-1 flex flex-col justify-center">
-            {currentData.zoneTraffic.map((zone, idx) => (
-              <div key={idx} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-normal text-slate-700 truncate min-w-0">{zone.name}</span>
-                  <span className="tabular-nums text-slate-900 font-medium shrink-0 whitespace-nowrap">{zone.count} ({zone.pct}%)</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div className={`h-full rounded-full ${zone.color}`} style={{ width: `${zone.pct}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Donut Chart: Rekapitulasi Kunjungan per Rentang Waktu (Tengah) */}
-        <div className="lg:col-span-4 h-full flex flex-col bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4 overflow-hidden">
+        {/* Donut Chart: Rekapitulasi Kunjungan per Rentang Waktu (Kiri) */}
+        <div className="lg:col-span-6 h-full flex flex-col bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4 overflow-hidden">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <h3 className="text-xs font-semibold text-slate-900 tracking-tight truncate">
               Rekapitulasi ({period === "daily" ? "Harian" : period === "weekly" ? "Mingguan" : "Bulanan"})
@@ -778,7 +783,7 @@ const AnalyticsReport = memo(function AnalyticsReport({
         </div>
 
         {/* Vertical Bar Chart: Total Kunjungan Bulan Berjalan (Kanan) */}
-        <div className="lg:col-span-4 h-full flex flex-col bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4">
+        <div className="lg:col-span-6 h-full flex flex-col bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4">
           {(() => {
             const now = new Date();
             const currentYear = now.getFullYear();
@@ -879,39 +884,143 @@ const AnalyticsReport = memo(function AnalyticsReport({
         }
       />
 
-      {/* Log Aktivitas & Kejadian Real-Time */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <h3 className="text-xs font-semibold text-slate-900 tracking-tight">
-            Log Kejadian &amp; Jejak Telemetry
-          </h3>
-          <span className="text-[11px] text-slate-400 font-mono">{incidentLogs.length} Log</span>
+      {/* Log Aktivitas & Log GPS Tracer nRF Real-Time (2 Kolom) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Kolom Kiri: Log Kejadian & Jejak Telemetry */}
+        <div className="bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <h3 className="text-xs font-semibold text-slate-900 tracking-tight">
+              Log Kejadian &amp; Jejak Telemetry
+            </h3>
+            <span className="text-[11px] text-slate-400 font-mono tabular-nums">{incidentLogs.length} Log</span>
+          </div>
+
+          <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+            {incidentLogs.map((log) => (
+              <div
+                key={log.id}
+                className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/70 space-y-1"
+              >
+                <div className="flex items-center justify-between text-[10px] font-mono">
+                  <span
+                    className={`font-semibold ${
+                      log.type === "danger"
+                        ? "text-rose-600"
+                        : log.type === "warning"
+                        ? "text-amber-600"
+                        : "text-[#104f38]"
+                    }`}
+                  >
+                    {log.type === "danger" ? "DARURAT" : log.type === "warning" ? "PERINGATAN" : "INFO"}
+                  </span>
+                  <span className="text-slate-400">{log.time}</span>
+                </div>
+                <p className="text-[11px] text-slate-700 leading-snug">{log.text}</p>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-          {incidentLogs.map((log) => (
-            <div
-              key={log.id}
-              className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/70 space-y-1"
-            >
-              <div className="flex items-center justify-between text-[10px] font-mono">
-                <span
-                  className={`font-semibold ${
-                    log.type === "danger"
-                      ? "text-rose-600"
-                      : log.type === "warning"
-                      ? "text-amber-600"
-                      : "text-[#104f38]"
-                  }`}
-                >
-                  {log.type === "danger" ? "DARURAT" : log.type === "warning" ? "PERINGATAN" : "INFO"}
+        {/* Kolom Kanan: Log GPS Tracer Real dari Modul nRF */}
+        {(() => {
+          const latestPacketMs = effectiveNrfLogs[0]?.recordedAtMs ?? 0;
+          const secondsAgo =
+            latestPacketMs > 0 ? Math.max(0, Math.floor((nowMs - latestPacketMs) / 1000)) : null;
+          const isNrfActive = secondsAgo !== null && secondsAgo <= 20;
+
+          return (
+            <div className="bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 gap-2">
+                <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                  <h3 className="text-xs font-semibold text-slate-900 tracking-tight truncate">
+                    Log GPS Tracer (nRF Real-Time)
+                  </h3>
+                  {isNrfActive ? (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-emerald-700">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Terkoneksi ({secondsAgo} dtk lalu)
+                    </span>
+                  ) : serialConnected ? (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-emerald-700">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      USB Terhubung
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-500">
+                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                      Belum Terkoneksi
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-slate-400 font-mono tabular-nums shrink-0">
+                  {effectiveNrfLogs.length} Paket
                 </span>
-                <span className="text-slate-400">{log.time}</span>
               </div>
-              <p className="text-[11px] text-slate-700 leading-snug">{log.text}</p>
-            </div>
-          ))}
+
+              <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+                {effectiveNrfLogs.length === 0 ? (
+                  <div className="py-10 px-4 text-center border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+                    <p className="text-xs font-medium text-slate-700">
+                      {serialConnected
+                        ? "USB Gate Station terhubung — Menunggu paket dari tracer nRF24L01+..."
+                        : "nRF Tracer belum terkoneksi."}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                      {serialConnected
+                        ? "Nyalakan unit tracer nRF24L01+. Setiap paket GPS asli yang diterima akan langsung muncul di sini."
+                        : "Klik Hubungkan USB di header atau aktifkan Gate Station MQTT + tracer nRF24L01+ untuk uji koneksi real-time."}
+                    </p>
+                  </div>
+                ) : (
+              effectiveNrfLogs.map((log) => {
+                const hasFix = log.lat !== 0 || log.lng !== 0;
+                return (
+                  <div
+                    key={log.id}
+                    className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/70 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-mono gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-semibold text-[#104f38] shrink-0">
+                          UNIT {String(log.trackerId).padStart(2, "0")}
+                        </span>
+                        {log.visitorName && (
+                          <span className="text-slate-600 font-sans font-medium truncate">
+                            {log.visitorName}
+                          </span>
+                        )}
+                        <span className="text-slate-400 shrink-0">SEQ #{log.seq}</span>
+                        {log.sos && (
+                          <span className="font-semibold text-rose-600 shrink-0">SOS</span>
+                        )}
+                      </div>
+                      <span className="text-slate-400 shrink-0 tabular-nums">
+                        {log.recordedAt}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-700">
+                      <span className="tabular-nums">
+                        {hasFix
+                          ? `${log.lat.toFixed(6)}, ${log.lng.toFixed(6)}`
+                          : "0.000000, 0.000000 (Menunggu Fix Satelit)"}
+                      </span>
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {log.source === "MQTT_NRF" ? "MQTT" : "USB"}
+                      </span>
+                    </div>
+                    {log.rawPayload && (
+                      <p className="text-[10px] font-mono text-slate-400 truncate">
+                        {log.rawPayload}
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
+          );
+        })()}
       </div>
 
       {/* Tampilan Full-Screen Database Excel: Semua Pengunjung */}

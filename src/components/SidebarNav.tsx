@@ -208,7 +208,7 @@ const SidebarNav = memo(function SidebarNav({
               </div>
 
               <div className="px-2 pt-2 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
-                <span>LoRa 921.5 MHz SF9</span>
+                <span>nRF24L01+ 2.4 GHz</span>
                 <span className="flex items-center gap-1 text-emerald-600 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   Online

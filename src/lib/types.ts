@@ -49,6 +49,20 @@ export interface IncidentLog {
   lng?: number;
 }
 
+export interface NrfGpsLog {
+  id: string;
+  trackerId: number;
+  visitorName?: string;
+  lat: number;
+  lng: number;
+  sos: boolean;
+  seq: number;
+  rawPayload?: string;
+  source: "USB_NRF" | "MQTT_NRF";
+  recordedAt: string;
+  recordedAtMs?: number;
+}
+
 export interface VisitorHistoryRecord {
   id: string;
   name: string;

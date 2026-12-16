@@ -71,14 +71,22 @@ const MapViewer = memo(function MapViewer({
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
-    // Titik Pusat Utama Tepat di Kompleks PLG Way Kambas (Google Maps: -5.12148, 105.74117)
-    const centerPoint: L.LatLngTuple = [-5.12148, 105.74117];
+    // Gunakan koordinat GPS real dari node aktif jika tersedia, fallback ke Kompleks PLG Way Kambas
+    const liveNode = nodes.find(
+      (n) =>
+        n.lat !== 0 &&
+        n.lng !== 0 &&
+        (n.lat !== MARGAHAYU_GATE_COORDS.lat || n.lng !== MARGAHAYU_GATE_COORDS.lng)
+    );
+    const centerPoint: L.LatLngTuple = liveNode
+      ? [liveNode.lat, liveNode.lng]
+      : [-5.12148, 105.74117];
 
     const map = L.map(mapContainerRef.current, {
       center: centerPoint,
       zoom: 18, // Zoom dekat tajam tepat di komplek danau & arena gajah PLG
       maxZoom: 21,
-      minZoom: 13,
+      minZoom: 5,
       zoomControl: false,
       attributionControl: false,
       preferCanvas: true,
@@ -86,56 +94,6 @@ const MapViewer = memo(function MapViewer({
       markerZoomAnimation: true,
     });
     mapInstanceRef.current = map;
-
-    // Otomatis fokus ke lokasi perangkat saat ini (real-time & presisi tinggi)
-    if ("geolocation" in navigator) {
-      let firstFix = true;
-      geoWatchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          const { latitude, longitude, accuracy } = pos.coords;
-          const accText = `Lokasi Saya (±${Math.round(accuracy)} m)`;
-
-          if (!myAccuracyCircleRef.current) {
-            myAccuracyCircleRef.current = L.circle([latitude, longitude], {
-              radius: accuracy,
-              color: "#3b82f6",
-              weight: 1,
-              fillColor: "#3b82f6",
-              fillOpacity: 0.12,
-            }).addTo(map);
-          } else {
-            myAccuracyCircleRef.current.setLatLng([latitude, longitude]);
-            myAccuracyCircleRef.current.setRadius(accuracy);
-          }
-
-          if (!myLocationMarkerRef.current) {
-            myLocationMarkerRef.current = L.circleMarker([latitude, longitude], {
-              radius: 8,
-              color: "#ffffff",
-              weight: 2.5,
-              fillColor: "#2563eb",
-              fillOpacity: 1,
-            })
-              .bindTooltip(accText, { direction: "top" })
-              .addTo(map);
-          } else {
-            myLocationMarkerRef.current.setLatLng([latitude, longitude]);
-            myLocationMarkerRef.current.setTooltipContent(accText);
-          }
-
-          if (firstFix) {
-            firstFix = false;
-            map.setView([latitude, longitude], 19, { animate: true });
-          } else {
-            map.panTo([latitude, longitude], { animate: true, duration: 0.4 });
-          }
-        },
-        (err) => {
-          console.warn("[Geolocation] Tidak dapat membaca lokasi perangkat:", err.message);
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-      );
-    }
 
     // 1. Basemap Google Maps Hybrid Asli (Satelit Ultra Tajam + Label Jalan Resmi Google)
     const googleHybridLayer = L.tileLayer(
@@ -154,7 +112,7 @@ const MapViewer = memo(function MapViewer({
 
     // Invalidate size observer to ensure leaflet smoothly resizes to container
     const resizeObserver = new ResizeObserver(() => {
-      if (mapRef.current && (map as unknown as { _mapPane?: HTMLElement })._mapPane) {
+      if (mapInstanceRef.current && (map as unknown as { _mapPane?: HTMLElement })._mapPane) {
         map.invalidateSize();
       }
     });
@@ -213,10 +171,6 @@ const MapViewer = memo(function MapViewer({
             );
           },
         }).addTo(map);
-
-        if (!targetLocation) {
-          map.setView([-5.12148, 105.74117], 17);
-        }
       })
       .catch((err) => {
         console.warn("Gagal memuat GeoJSON real features PLG:", err);
@@ -334,6 +288,10 @@ const MapViewer = memo(function MapViewer({
     }
 
     return () => {
+      if (geoWatchIdRef.current !== null && "geolocation" in navigator) {
+        navigator.geolocation.clearWatch(geoWatchIdRef.current);
+        geoWatchIdRef.current = null;
+      }
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -503,8 +461,12 @@ const MapViewer = memo(function MapViewer({
         markersRef.current[node.id] = marker;
       }
 
-      // Ikuti pergerakan node terpilih bila mode follow aktif dan node sedang bergerak
-      if (isSelected && node.isSimulating && followSelected) {
+      // Ikuti pergerakan node terpilih bila mode follow aktif dan node punya koordinat live/simulasi
+      const isAtDefaultGate =
+        node.lat === MARGAHAYU_GATE_COORDS.lat &&
+        node.lng === MARGAHAYU_GATE_COORDS.lng &&
+        !node.isSimulating;
+      if (isSelected && followSelected && !isAtDefaultGate) {
         map.panTo([node.lat, node.lng], { animate: true, duration: 0.5 });
       }
     });
@@ -616,10 +578,10 @@ const MapViewer = memo(function MapViewer({
               <button
                 type="button"
                 onClick={() => onToggleSimulate?.(activeNode.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md transition-all cursor-pointer active:scale-95 ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md backdrop-blur-sm border border-white/10 transition-all cursor-pointer active:scale-95 ${
                   activeNode.isSimulating
-                    ? "bg-amber-600 hover:bg-amber-700"
-                    : "bg-[#11422e] hover:bg-[#0d3524]"
+                    ? "bg-amber-600/85 hover:bg-amber-600"
+                    : "bg-black/65 hover:bg-black/80"
                 }`}
               >
                 {activeNode.isSimulating ? (
@@ -633,10 +595,10 @@ const MapViewer = memo(function MapViewer({
               <button
                 type="button"
                 onClick={() => onTriggerSOS?.(activeNode.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md transition-all cursor-pointer active:scale-95 ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md backdrop-blur-sm border border-white/10 transition-all cursor-pointer active:scale-95 ${
                   activeNode.sos
-                    ? "bg-rose-600 hover:bg-rose-700"
-                    : "bg-[#11422e] hover:bg-[#0d3524]"
+                    ? "bg-rose-600/85 hover:bg-rose-600"
+                    : "bg-black/65 hover:bg-black/80"
                 }`}
               >
                 SOS
@@ -645,10 +607,10 @@ const MapViewer = memo(function MapViewer({
               <button
                 type="button"
                 onClick={() => onToggleZone?.(activeNode.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md transition-all cursor-pointer active:scale-95 ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white shadow-md backdrop-blur-sm border border-white/10 transition-all cursor-pointer active:scale-95 ${
                   activeNode.status === "OUT_OF_ZONE"
-                    ? "bg-amber-600 hover:bg-amber-700"
-                    : "bg-[#11422e] hover:bg-[#0d3524]"
+                    ? "bg-amber-600/85 hover:bg-amber-600"
+                    : "bg-black/65 hover:bg-black/80"
                 }`}
               >
                 Zona
@@ -662,7 +624,7 @@ const MapViewer = memo(function MapViewer({
                     animate: true,
                   });
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white bg-[#11422e] hover:bg-[#0d3524] shadow-md transition-all cursor-pointer active:scale-95"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white bg-black/65 hover:bg-black/80 backdrop-blur-sm border border-white/10 shadow-md transition-all cursor-pointer active:scale-95"
               >
                 <Volume2 className="w-3.5 h-3.5" />
                 Pusatkan

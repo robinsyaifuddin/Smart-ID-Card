@@ -20,8 +20,8 @@ import {
   Navigation,
   X
 } from "lucide-react";
-import type { TrackerNode, VisitorHistoryRecord } from "@/lib/types";
-import { MARGAHAYU_GATE_COORDS } from "@/lib/margahayuRoute";
+import type { NrfGpsLog, TrackerNode, VisitorHistoryRecord } from "@/lib/types";
+import { MARGAHAYU_GATE_COORDS, haversineMeters } from "@/lib/margahayuRoute";
 import ExcelDataTable, { type ExcelColumnDef, type ExcelFilterDef } from "@/components/ExcelDataTable";
 
 interface RegistrationManagerProps {
@@ -57,7 +57,29 @@ const RegistrationManager = memo(function RegistrationManager({
   const [formName, setFormName] = useState("");
   const [formPhone, setFormPhone] = useState("");
   const [formRfid, setFormRfid] = useState("");
-  const [autoStartGpsSim, setAutoStartGpsSim] = useState(true);
+  const [autoStartGpsSim, setAutoStartGpsSim] = useState(false);
+
+  const nodesRef = useRef(nodes);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+  const latestGpsRef = useRef<Record<number, { lat: number; lng: number }>>({});
+  const browserGpsRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          browserGpsRef.current = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          };
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+  }, []);
 
   // Quick Check-Out Tap State
   const [checkoutScanUid, setCheckoutScanUid] = useState("");
@@ -110,7 +132,7 @@ const RegistrationManager = memo(function RegistrationManager({
   );
 
   const availableTrackers = useMemo(() => {
-    const all = [1, 2, 3, 4, 5, 6, 7, 8];
+    const all = [1];
     return all.filter((id) => !activeTrackerIds.has(id));
   }, [activeTrackerIds]);
 
@@ -217,7 +239,10 @@ const RegistrationManager = memo(function RegistrationManager({
         minute: "2-digit",
       }) + " WIB";
 
-    // Sinkronisasi ke Modul Peta GIS: titik awal tepat di Gerbang Kantor Resort Margahayu
+    // Sinkronisasi ke Modul Peta GIS: pakai GPS live terbaru, lalu GPS browser, baru fallback ke titik gerbang
+    const cachedGps = latestGpsRef.current[tId] ?? browserGpsRef.current;
+    const startLat = cachedGps ? cachedGps.lat : MARGAHAYU_GATE_COORDS.lat;
+    const startLng = cachedGps ? cachedGps.lng : MARGAHAYU_GATE_COORDS.lng;
     if (onRegisterSuccess) {
       const newNode: TrackerNode = {
         id: tId,
@@ -227,8 +252,8 @@ const RegistrationManager = memo(function RegistrationManager({
         rfidUid: formRfid,
         hardwareMac: `00:1A:2B:3C:4D:${tId > 9 ? tId : `0${tId}`}`,
         checkInTime: checkInTimeStr,
-        lat: MARGAHAYU_GATE_COORDS.lat,
-        lng: MARGAHAYU_GATE_COORDS.lng,
+        lat: startLat,
+        lng: startLng,
         batteryPct: 96,
         batteryMv: 4120,
         rssi: -76,
@@ -236,12 +261,12 @@ const RegistrationManager = memo(function RegistrationManager({
         pdr: 99.8,
         sos: false,
         zone: "SAFE",
-        lastPing: "Gerbang Margahayu",
+        lastPing: cachedGps ? "Live GPS" : "Menunggu GPS",
         sequenceNumber: 1,
         rawPayloadHex: `0${tId}03A84B0F2A`,
         isSimulating: autoStartGpsSim,
         routeIndex: 0,
-        trail: [[MARGAHAYU_GATE_COORDS.lat, MARGAHAYU_GATE_COORDS.lng]],
+        trail: [[startLat, startLng]],
         distanceMeters: 0,
         speedKmh: autoStartGpsSim ? 4.2 : 0,
       };
@@ -444,12 +469,18 @@ const RegistrationManager = memo(function RegistrationManager({
 
           for (const line of lines) {
             const trimmed = line.trim();
-            if (trimmed.startsWith("UID:")) {
+            if (trimmed === "ERR:NRF_NOT_FOUND" || trimmed === "ERR:NRF24L01_NOT_FOUND") {
+              setSerialStatus("RDM6300 OK • nRF24L01+ Tidak Terdeteksi");
+              setSuccessMsg("ESP32 terhubung, tetapi modul nRF24L01+ tidak terdeteksi! Periksa kabel SPI (CE=4, CSN=5, SCK=18, MISO=19, MOSI=23) & VCC 3.3V.");
+            } else if (trimmed === "READY:RDM6300_NRF_USB_GATE" || trimmed === "READY:GATE_STATION_USB") {
+              setSerialStatus("RDM6300 & nRF24L01+ Terhubung (USB)");
+            } else if (trimmed.startsWith("UID:")) {
               const uid = trimmed.slice(4).trim();
               if (uid) {
                 handleIncomingRfidRef.current(uid);
               }
             } else if (trimmed.startsWith("GPS:")) {
+              console.log("[USB GATE RX]", trimmed);
               try {
                 const pkt = JSON.parse(trimmed.slice(4).trim()) as {
                   trackerId?: number;
@@ -458,20 +489,119 @@ const RegistrationManager = memo(function RegistrationManager({
                   sos?: number;
                   seq?: number;
                 };
-                const matchedNode = activeVisitors.find((n) => n.id === pkt.trackerId);
+                const rawTid = Number(pkt.trackerId);
+                const tIdNum = rawTid === 0 ? 1 : rawTid;
+                const rawLat = Number(pkt.lat);
+                const rawLng = Number(pkt.lng);
+                if (
+                  Number.isInteger(tIdNum) &&
+                  Number.isFinite(rawLat) &&
+                  Number.isFinite(rawLng) &&
+                  rawLat !== 0 &&
+                  rawLng !== 0
+                ) {
+                  latestGpsRef.current[tIdNum] = { lat: rawLat, lng: rawLng };
+                }
+                const matchedNode = nodesRef.current.find(
+                  (n) => n.id === tIdNum
+                );
+                if (Number.isInteger(tIdNum)) {
+                  const nrfLog: NrfGpsLog = {
+                    id: `nrf-usb-${tIdNum}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    trackerId: tIdNum,
+                    visitorName: matchedNode?.visitorName,
+                    lat: Number.isFinite(rawLat) ? rawLat : 0,
+                    lng: Number.isFinite(rawLng) ? rawLng : 0,
+                    sos: pkt.sos === 1,
+                    seq: Number(pkt.seq) || 0,
+                    rawPayload: trimmed,
+                    source: "USB_NRF",
+                    recordedAt:
+                      new Date().toLocaleTimeString("id-ID", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                      }) + " WIB",
+                    recordedAtMs: Date.now(),
+                  };
+                  window.dispatchEvent(
+                    new CustomEvent("smartvisitor:nrf-log", {
+                      detail: nrfLog,
+                    })
+                  );
+                  void fetch("/api/nrf-logs", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(nrfLog),
+                  });
+                }
+                if (pkt.sos === 1) {
+                  void sendBuzzerCommand("BEEP:SOS_ON");
+                }
                 if (matchedNode) {
-                  const updatedNode = {
+                  const nextLat = Number(pkt.lat);
+                  const nextLng = Number(pkt.lng);
+                  const hasValidCoords =
+                    Number.isFinite(nextLat) &&
+                    Number.isFinite(nextLng) &&
+                    nextLat !== 0 &&
+                    nextLng !== 0;
+
+                  const lat = hasValidCoords ? nextLat : matchedNode.lat;
+                  const lng = hasValidCoords ? nextLng : matchedNode.lng;
+                  const existingTrail = Array.isArray(matchedNode.trail)
+                    ? matchedNode.trail
+                    : [];
+                  const lastPoint = existingTrail[existingTrail.length - 1];
+                  const shouldAppendTrail =
+                    hasValidCoords &&
+                    (!lastPoint ||
+                      lastPoint[0] !== lat ||
+                      lastPoint[1] !== lng);
+
+                  const isInitialDummyPoint =
+                    hasValidCoords &&
+                    existingTrail.length === 1 &&
+                    (matchedNode.distanceMeters ?? 0) === 0 &&
+                    Math.abs(lastPoint[0] - MARGAHAYU_GATE_COORDS.lat) < 0.0001 &&
+                    Math.abs(lastPoint[1] - MARGAHAYU_GATE_COORDS.lng) < 0.0001 &&
+                    haversineMeters(lastPoint[0], lastPoint[1], lat, lng) > 500;
+
+                  const stepDist =
+                    hasValidCoords && lastPoint && !isInitialDummyPoint
+                      ? haversineMeters(lastPoint[0], lastPoint[1], lat, lng)
+                      : 0;
+                  const nextDistance =
+                    (matchedNode.distanceMeters ?? 0) + (stepDist >= 0.5 ? stepDist : 0);
+                  const nextTrail: [number, number][] = !hasValidCoords
+                    ? existingTrail
+                    : isInitialDummyPoint
+                    ? [[lat, lng]]
+                    : shouldAppendTrail
+                    ? [...existingTrail, [lat, lng] as [number, number]].slice(-120)
+                    : existingTrail;
+
+                  const updatedNode: TrackerNode = {
                     ...matchedNode,
-                    lat: Number(pkt.lat) || matchedNode.lat,
-                    lng: Number(pkt.lng) || matchedNode.lng,
+                    lat,
+                    lng,
                     sos: pkt.sos === 1 ? true : matchedNode.sos,
-                    sequenceNumber: Number(pkt.seq) || matchedNode.sequenceNumber + 1,
+                    isSimulating: false,
+                    sequenceNumber:
+                      Number(pkt.seq) || matchedNode.sequenceNumber + 1,
+                    trail: nextTrail,
+                    distanceMeters: nextDistance,
                     lastPing: new Date().toLocaleTimeString("id-ID", {
                       hour: "2-digit",
                       minute: "2-digit",
                       second: "2-digit",
                     }),
                   };
+                  window.dispatchEvent(
+                    new CustomEvent("smartvisitor:telemetry", {
+                      detail: updatedNode,
+                    })
+                  );
                   void fetch("/api/telemetry/sync", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -514,22 +644,6 @@ const RegistrationManager = memo(function RegistrationManager({
           <p className="text-xs text-slate-500 font-normal mt-0.5">
             Posko registrasi masuk, penautan unit Smart Tracker LoRa, dan validasi pengembalian unit saat keluar gerbang.
           </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {onResetDemo && (
-            <button
-              type="button"
-              onClick={() => {
-                onResetDemo();
-                setSuccessMsg("Data simulasi LocalStorage berhasil direset ke kondisi awal.");
-                setTimeout(() => setSuccessMsg(""), 4000);
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Reset Demo
-            </button>
-          )}
         </div>
       </div>
 
@@ -611,12 +725,12 @@ const RegistrationManager = memo(function RegistrationManager({
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    readOnly
                     required
                     value={formRfid}
-                    placeholder="Menunggu scan kartu RFID..."
-                    title="Otomatis terisi saat kartu RFID dipindai"
-                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-100 tabular-nums text-xs text-slate-700 font-medium cursor-not-allowed select-none focus:outline-none"
+                    onChange={(e) => setFormRfid(e.target.value)}
+                    placeholder="Scan kartu RFID atau ketik UID manual..."
+                    title="Otomatis terisi saat kartu RFID dipindai, atau isi manual"
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white tabular-nums text-xs text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                   />
                 </div>
               </div>
@@ -703,12 +817,12 @@ const RegistrationManager = memo(function RegistrationManager({
                         </label>
                         <input
                           type="text"
-                          readOnly
                           required
                           value={formRfid}
-                          placeholder="Menunggu scan kartu RFID..."
-                          title="Otomatis terisi saat kartu RFID dipindai"
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 tabular-nums text-xs text-slate-700 font-medium cursor-not-allowed select-none focus:outline-none"
+                          onChange={(e) => setFormRfid(e.target.value)}
+                          placeholder="Scan kartu RFID atau ketik UID manual..."
+                          title="Otomatis terisi saat kartu RFID dipindai, atau isi manual"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white tabular-nums text-xs text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                         />
                       </div>
 

@@ -2,10 +2,11 @@ import mqtt, { type MqttClient } from "mqtt";
 import {
   checkOutVisitorDb,
   getDashboardState,
+  insertNrfGpsLogDb,
   recordIncidentAndUpdateNodeDb,
   syncTelemetryBatchDb,
 } from "./mysqlDb";
-import type { IncidentLog, TrackerNode, VisitorHistoryRecord } from "./types";
+import type { IncidentLog, NrfGpsLog, TrackerNode, VisitorHistoryRecord } from "./types";
 
 const MQTT_BROKER_URL =
   process.env.MQTT_BROKER_URL || "mqtt://broker.hivemq.com:1883";
@@ -33,21 +34,40 @@ async function handleTrackerPacket(data: Record<string, unknown>) {
 
   const { nodes } = await getDashboardState();
   const existing = nodes.find((n) => n.id === trackerId);
+
+  const rawLat = Number(data.lat);
+  const rawLng = Number(data.lng);
+  const isSos = data.sos === 1 || data.sos === true;
+  const seq = Number(data.seq) || (existing ? existing.sequenceNumber + 1 : 0);
+
+  const nrfLog: NrfGpsLog = {
+    id: `nrf-mqtt-${trackerId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    trackerId,
+    visitorName: existing?.visitorName,
+    lat: Number.isFinite(rawLat) ? rawLat : 0,
+    lng: Number.isFinite(rawLng) ? rawLng : 0,
+    sos: isSos,
+    seq,
+    rawPayload: JSON.stringify(data),
+    source: "MQTT_NRF",
+    recordedAt: `${nowTimeLabel()} WIB`,
+  };
+  await insertNrfGpsLogDb(nrfLog);
+
   if (!existing) {
     console.warn(`[MQTT] Tracker #${trackerId} belum terdaftar di node aktif.`);
     return;
   }
 
-  const lat = Number(data.lat) || existing.lat;
-  const lng = Number(data.lng) || existing.lng;
-  const isSos = data.sos === 1 || data.sos === true;
+  const lat = Number.isFinite(rawLat) && rawLat !== 0 ? rawLat : existing.lat;
+  const lng = Number.isFinite(rawLng) && rawLng !== 0 ? rawLng : existing.lng;
 
   const updatedNode: TrackerNode = {
     ...existing,
     lat,
     lng,
     sos: isSos ? true : existing.sos,
-    sequenceNumber: Number(data.seq) || existing.sequenceNumber + 1,
+    sequenceNumber: seq,
     lastPing: nowTimeLabel(),
     isSimulating: false,
   };
